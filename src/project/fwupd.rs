@@ -18,9 +18,6 @@ impl Project for Fwupd {
     fn get_android_path(&self) -> Result<PathBuf, String> {
         Ok(Path::new("external").join(self.get_name()))
     }
-    fn get_test_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx.test_path.join(self.get_name()))
-    }
     fn generate_package(
         &mut self,
         ctx: &Context,
@@ -38,10 +35,11 @@ impl Project for Fwupd {
             execute_cmd!(
                 "bash",
                 [
-                    &path_to_string(self.get_test_path(ctx)?.join("gen-ninja.sh")),
+                    &path_to_string(ctx.get_script_path(self).join("gen-ninja.sh")),
                     &path_to_string(&self.src_path),
                     &path_to_string(&self.build_path),
                     &path_to_string(&ndk_path),
+                    &path_to_string(ctx.get_test_path(self)),
                     if ctx.copy_to_aosp { "copy_to_aosp" } else { "" },
                 ]
             )?;
@@ -114,7 +112,7 @@ impl Project for Fwupd {
             ]
             .map(|dep| PathBuf::from(dep)),
         );
-        package.filter_local_include_dirs(MESON_GENERATED, &gen_deps)?;
+        package.filter_gen_deps(MESON_GENERATED, &gen_deps)?;
         common::copy_gen_deps(gen_deps, MESON_GENERATED, &self.build_path, ctx, self)?;
         package.print(ctx)
     }
@@ -159,6 +157,9 @@ impl Project for Fwupd {
         define != "HAVE_MALLOC_USABLE_SIZE"
     }
     fn filter_gen_header(&self, _header: &Path) -> bool {
+        false
+    }
+    fn filter_gen_source(&self, _source: &Path) -> bool {
         false
     }
     fn filter_include(&self, include: &Path) -> bool {
