@@ -122,7 +122,6 @@ pub trait Project {
     // MANDATORY FUNCTIONS
     fn get_name(&self) -> &'static str;
     fn get_android_path(&self) -> Result<PathBuf, String>;
-    fn get_test_path(&self, ctx: &Context) -> Result<PathBuf, String>;
     fn generate_package(
         &mut self,
         ctx: &Context,
@@ -168,6 +167,9 @@ pub trait Project {
         true
     }
     fn filter_gen_header(&self, _header: &Path) -> bool {
+        true
+    }
+    fn filter_gen_source(&self, _source: &Path) -> bool {
         true
     }
     fn filter_include(&self, _include: &Path) -> bool {
