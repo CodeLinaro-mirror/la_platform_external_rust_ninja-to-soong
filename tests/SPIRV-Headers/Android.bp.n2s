@@ -12,6 +12,7 @@
 
 package {
     default_visibility: [
+        "//external/OpenCL-CTS",
         "//external/SPIRV-Tools",
         "//external/clspv",
         "//external/clvk",
@@ -29,6 +30,13 @@ license {
 cc_library_headers {
     name: "SPIRV-Headers-includes",
     export_include_dirs: ["include"],
+    vendor_available: true,
+    host_supported: true,
+}
+
+cc_library_headers {
+    name: "SPIRV-Headers-includes-unified1",
+    export_include_dirs: ["include/spirv/unified1"],
     vendor_available: true,
     host_supported: true,
 }
@@ -91,6 +99,11 @@ filegroup {
 filegroup {
     name: "SpirvHeaders_include_spirv_unified1_extinst_spv-amd-shader-trinary-minmax_grammar_json",
     srcs: ["include/spirv/unified1/extinst.spv-amd-shader-trinary-minmax.grammar.json"],
+}
+
+filegroup {
+    name: "SpirvHeaders_include_spirv_unified1_extinst_tosa_001000_1_grammar_json",
+    srcs: ["include/spirv/unified1/extinst.tosa.001000.1.grammar.json"],
 }
 
 filegroup {

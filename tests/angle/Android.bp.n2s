@@ -1312,23 +1312,23 @@ cc_genrule {
     tool_files: ["src/program_serialize_data_version.py"],
     arch: {
         arm64: {
-            cmd: "echo \"$(in)\" > $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_arm64__rule.rsp && $(location) $(location ANGLEShaderProgramVersion.h) $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_arm64__rule.rsp",
+            cmd: "echo \"$(in)\" > $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_arm64__rule.rsp && python3 $(location) $(location ANGLEShaderProgramVersion.h) $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_arm64__rule.rsp",
         },
         arm: {
-            cmd: "echo \"$(in)\" > $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_arm__rule.rsp && $(location) $(location ANGLEShaderProgramVersion.h) $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_arm__rule.rsp",
+            cmd: "echo \"$(in)\" > $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_arm__rule.rsp && python3 $(location) $(location ANGLEShaderProgramVersion.h) $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_arm__rule.rsp",
         },
         x64: {
-            cmd: "echo \"$(in)\" > $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_x64__rule.rsp && $(location) $(location ANGLEShaderProgramVersion.h) $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_x64__rule.rsp",
+            cmd: "echo \"$(in)\" > $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_x64__rule.rsp && python3 $(location) $(location ANGLEShaderProgramVersion.h) $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_x64__rule.rsp",
         },
         x86: {
-            cmd: "echo \"$(in)\" > $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_x86__rule.rsp && $(location) $(location ANGLEShaderProgramVersion.h) $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_x86__rule.rsp",
+            cmd: "echo \"$(in)\" > $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_x86__rule.rsp && python3 $(location) $(location ANGLEShaderProgramVersion.h) $(genDir)/___angle_program_version_id___build_toolchain_android_android_clang_x86__rule.rsp",
         },
     },
 }
 
 cc_genrule {
     name: "angle_gen_angle_angle_commit_h",
-    cmd: "$(location) gen $(location angle_commit.h)",
+    cmd: "python3 $(location) gen $(location angle_commit.h)",
     out: ["angle_commit.h"],
     tool_files: ["src/commit_id.py"],
 }
@@ -1750,10 +1750,6 @@ cc_library_shared {
     shared_libs: ["liblog"],
     static_libs: ["angle_obj_libangle_common_a"],
     local_include_dirs: [""],
-    generated_headers: [
-        "angle_gen_angle_ANGLEShaderProgramVersion_h",
-        "angle_gen_angle_angle_commit_h",
-    ],
     defaults: ["angle-common-defaults"],
 }
 
@@ -1798,10 +1794,6 @@ cc_library_shared {
     local_include_dirs: [
         "include",
         "src",
-    ],
-    generated_headers: [
-        "angle_gen_angle_ANGLEShaderProgramVersion_h",
-        "angle_gen_angle_angle_commit_h",
     ],
     stl: "libc++_static",
     arch: {
@@ -2131,10 +2123,6 @@ cc_library_shared {
         "src/third_party/volk",
         "third_party/vulkan-headers/src/include",
         "third_party/vulkan_memory_allocator/include",
-    ],
-    generated_headers: [
-        "angle_gen_angle_ANGLEShaderProgramVersion_h",
-        "angle_gen_angle_angle_commit_h",
     ],
     defaults: ["angle-common-defaults"],
     arch: {
@@ -2580,10 +2568,6 @@ cc_library_shared {
         "third_party/googletest/src/googletest",
         "third_party/googletest/src/googletest/include",
         "third_party/vulkan-headers/src/include",
-    ],
-    generated_headers: [
-        "angle_gen_angle_ANGLEShaderProgramVersion_h",
-        "angle_gen_angle_angle_commit_h",
     ],
     defaults: ["angle-common-defaults"],
 }

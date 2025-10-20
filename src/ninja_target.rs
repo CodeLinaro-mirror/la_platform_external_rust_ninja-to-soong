@@ -77,19 +77,16 @@ pub trait NinjaTarget: std::fmt::Debug {
     }
 }
 
-pub struct NinjaTargetToGen<'a> {
-    pub path: &'a str,
-    pub name: Option<&'a str>,
-    pub stem: Option<&'a str>,
-    pub module_type: Option<&'a str>,
+pub struct NinjaTargetToGenMapEntry {
+    pub name: Option<PathBuf>,
+    pub stem: Option<String>,
+    pub module_type: Option<String>,
 }
-
-struct NinjaTargetsToGenMapEntry {
-    name: Option<PathBuf>,
-    stem: Option<String>,
-    module_type: Option<String>,
+pub struct NinjaTargetToGen {
+    pub path: String,
+    pub entry: NinjaTargetToGenMapEntry,
 }
-pub struct NinjaTargetsToGenMap(HashMap<PathBuf, NinjaTargetsToGenMapEntry>);
+pub struct NinjaTargetsToGenMap(HashMap<PathBuf, NinjaTargetToGenMapEntry>);
 impl NinjaTargetsToGenMap {
     pub fn get_name(&self, target: &Path) -> Option<PathBuf> {
         let Some(entry) = self.0.get(target) else {
@@ -127,44 +124,34 @@ impl NinjaTargetsToGenMap {
         vec.sort_unstable();
         vec
     }
-    fn target_to_entry(target: &NinjaTargetToGen) -> NinjaTargetsToGenMapEntry {
-        NinjaTargetsToGenMapEntry {
-            name: match target.name {
-                Some(name) => Some(PathBuf::from(name)),
-                None => None,
+    fn insert(&mut self, target: &NinjaTargetToGen) {
+        self.0.insert(
+            PathBuf::from(&target.path),
+            NinjaTargetToGenMapEntry {
+                name: match &target.entry.name {
+                    Some(name) => Some(name.clone()),
+                    None => None,
+                },
+                stem: match &target.entry.stem {
+                    Some(stem) => Some(stem.clone()),
+                    None => None,
+                },
+                module_type: match &target.entry.module_type {
+                    Some(module_name) => Some(module_name.clone()),
+                    None => None,
+                },
             },
-            stem: match target.stem {
-                Some(stem) => Some(String::from(stem)),
-                None => None,
-            },
-            module_type: match target.module_type {
-                Some(module_name) => Some(String::from(module_name)),
-                None => None,
-            },
-        }
+        );
     }
     pub fn from(targets: &[NinjaTargetToGen]) -> Self {
-        Self(targets.iter().fold(HashMap::new(), |mut map, target| {
-            map.insert(PathBuf::from(target.path), Self::target_to_entry(target));
-            map
-        }))
-    }
-    pub fn from_dep(targets: Vec<PathBuf>) -> Self {
-        Self(targets.into_iter().fold(HashMap::new(), |mut map, target| {
-            map.insert(
-                target.clone(),
-                NinjaTargetsToGenMapEntry {
-                    name: None,
-                    stem: None,
-                    module_type: None,
-                },
-            );
-            map
-        }))
+        let mut map = Self(HashMap::new());
+        targets.iter().for_each(|target| {
+            map.insert(target);
+        });
+        map
     }
     pub fn push(mut self, target: NinjaTargetToGen) -> Self {
-        self.0
-            .insert(PathBuf::from(target.path), Self::target_to_entry(&target));
+        self.insert(&target);
         self
     }
 }
@@ -196,6 +183,7 @@ where
     pub fn traverse_from<F>(
         &self,
         mut targets: Vec<PathBuf>,
+        only_inputs: bool,
         mut filter_target: F,
     ) -> Result<(), String>
     where
@@ -214,8 +202,10 @@ where
             targets_seen.extend(target.get_implicit_ouputs().clone());
             if filter_target(target)? {
                 targets.extend(target.get_inputs().clone());
-                targets.extend(target.get_implicit_deps().clone());
-                targets.extend(target.get_order_only_deps().clone());
+                if !only_inputs {
+                    targets.extend(target.get_implicit_deps().clone());
+                    targets.extend(target.get_order_only_deps().clone());
+                }
             }
         }
         Ok(())

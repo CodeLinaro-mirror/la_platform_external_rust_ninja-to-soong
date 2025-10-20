@@ -6,9 +6,15 @@ set -xe
 DEST="$1"
 SCRIPT_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
-bash "${SCRIPT_DIR}/../../../utils/checkout.sh" https://gitlab.freedesktop.org/zzyiwei/mesa 31303b9aea9fc1a8b8484cd285968216d1522488 "${DEST}/vendor/google/graphics/mesa3d/desktop-panvk"
+bash "${SCRIPT_DIR}/../../checkout.sh" https://gitlab.freedesktop.org/mesa/mesa 29ccbb21f30553d6a39967ae013748063b73005a "${DEST}/vendor/google/graphics/mesa3d/desktop-panvk"
 
-MAJOR_VERSION=18
+for patch in \
+    "mesa-c8b10b4512c.patch" 
+do
+    git -C "${DEST}/vendor/google/graphics/mesa3d/desktop-panvk" apply "${SCRIPT_DIR}/../patches/${patch}"
+done
+
+MAJOR_VERSION=19
 sudo apt install \
      meson-1.5 \
      libclang-${MAJOR_VERSION}-dev \

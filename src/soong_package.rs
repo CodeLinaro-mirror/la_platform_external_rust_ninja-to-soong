@@ -14,6 +14,8 @@ pub struct SoongPackage {
     internals: SoongModuleGeneratorInternals,
     raw_suffix: String,
     raw_prefix: String,
+    license_module_name: String,
+    visibilities: Vec<String>,
 }
 
 impl SoongPackage {
@@ -23,49 +25,44 @@ impl SoongPackage {
         license_kinds: &[&str],
         license_text: &[&str],
     ) -> Self {
-        Self::default()
-            .add_module(
-                SoongModule::new("package")
-                    .add_prop(
-                        "default_visibility",
-                        SoongProp::VecStr(
-                            default_visibility
-                                .into_iter()
-                                .map(|visibility| String::from(*visibility))
-                                .collect(),
-                        ),
-                    )
-                    .add_prop(
-                        "default_applicable_licenses",
-                        SoongProp::VecStr(vec![String::from(license_module_name)]),
+        let mut package = Self::default();
+        let license_module_name = String::from(license_module_name);
+        package.license_module_name = license_module_name.clone();
+        package.visibilities = default_visibility
+            .into_iter()
+            .map(|visibility| String::from(*visibility))
+            .collect();
+        package.add_module(
+            SoongModule::new("license")
+                .add_prop("name", SoongProp::Str(license_module_name))
+                .add_prop(
+                    "visibility",
+                    SoongProp::VecStr(vec![String::from(":__subpackages__")]),
+                )
+                .add_prop(
+                    "license_kinds",
+                    SoongProp::VecStr(
+                        license_kinds
+                            .into_iter()
+                            .map(|kind| String::from(*kind))
+                            .collect(),
                     ),
-            )
-            .add_module(
-                SoongModule::new("license")
-                    .add_prop("name", SoongProp::Str(String::from(license_module_name)))
-                    .add_prop(
-                        "visibility",
-                        SoongProp::VecStr(vec![String::from(":__subpackages__")]),
-                    )
-                    .add_prop(
-                        "license_kinds",
-                        SoongProp::VecStr(
-                            license_kinds
-                                .into_iter()
-                                .map(|kind| String::from(*kind))
-                                .collect(),
-                        ),
-                    )
-                    .add_prop(
-                        "license_text",
-                        SoongProp::VecStr(
-                            license_text
-                                .into_iter()
-                                .map(|text| String::from(*text))
-                                .collect(),
-                        ),
+                )
+                .add_prop(
+                    "license_text",
+                    SoongProp::VecStr(
+                        license_text
+                            .into_iter()
+                            .map(|text| String::from(*text))
+                            .collect(),
                     ),
-            )
+                ),
+        )
+    }
+
+    pub fn add_visibilities(mut self, visibilities: Vec<String>) -> SoongPackage {
+        self.visibilities.extend(visibilities);
+        self
     }
 
     pub fn add_module(mut self, module: SoongModule) -> SoongPackage {
@@ -83,35 +80,34 @@ impl SoongPackage {
         self
     }
 
-    pub fn filter_local_include_dirs(
-        &mut self,
-        prefix: &str,
-        files: &Vec<PathBuf>,
-    ) -> Result<(), String> {
+    pub fn filter_gen_deps(&mut self, prefix: &str, files: &Vec<PathBuf>) -> Result<(), String> {
         let mut set = std::collections::HashSet::new();
         for file in files {
             let mut path = file.clone();
+            set.insert(path.clone());
             while let Some(parent) = path.parent() {
                 path = PathBuf::from(parent);
                 set.insert(path.clone());
             }
         }
-        for module in &mut self.modules {
-            module.update_prop("local_include_dirs", |prop| match prop {
-                SoongProp::VecStr(dirs) => Ok(SoongProp::VecStr(
-                    dirs.into_iter()
-                        .filter(|dir| {
-                            if let Ok(strip) = Path::new(&dir).strip_prefix(prefix) {
-                                if !set.contains(strip) {
-                                    return false;
-                                }
+        let filter = |prop| match prop {
+            SoongProp::VecStr(dirs) => Ok(SoongProp::VecStr(
+                dirs.into_iter()
+                    .filter(|dir| {
+                        if let Ok(strip) = Path::new(&dir).strip_prefix(prefix) {
+                            if !set.contains(strip) {
+                                return false;
                             }
-                            return true;
-                        })
-                        .collect(),
-                )),
-                _ => Ok(prop),
-            })?;
+                        }
+                        return true;
+                    })
+                    .collect(),
+            )),
+            _ => Ok(prop),
+        };
+        for module in &mut self.modules {
+            module.update_prop("local_include_dirs", filter)?;
+            module.update_prop("srcs", filter)?;
         }
         Ok(())
     }
@@ -224,6 +220,15 @@ impl SoongPackage {
             self.modules
                 .insert(module_index, self.filter_default(module)?);
         }
+        self.visibilities.sort_unstable();
+        self.visibilities.dedup();
+        package += &SoongModule::new("package")
+            .add_prop("default_visibility", SoongProp::VecStr(self.visibilities))
+            .add_prop(
+                "default_applicable_licenses",
+                SoongProp::VecStr(vec![self.license_module_name]),
+            )
+            .print();
         for module in self.modules {
             package += &module.print();
         }
@@ -231,16 +236,22 @@ impl SoongPackage {
         Ok(package)
     }
 
-    pub fn get_gen_deps(&mut self) -> Vec<PathBuf> {
-        self.internals.deps.sort_unstable();
-        self.internals.deps.dedup();
-        std::mem::take(&mut self.internals.deps)
+    pub fn get_dep_gen_assets(&mut self) -> Vec<PathBuf> {
+        self.internals.gen_assets.sort_unstable();
+        self.internals.gen_assets.dedup();
+        std::mem::take(&mut self.internals.gen_assets)
     }
 
-    pub fn get_gen_libs(&mut self) -> Vec<PathBuf> {
+    pub fn get_dep_libs(&mut self) -> Vec<PathBuf> {
         self.internals.libs.sort_unstable();
         self.internals.libs.dedup();
         std::mem::take(&mut self.internals.libs)
+    }
+
+    pub fn get_dep_custom_cmd_inputs(&mut self) -> Vec<PathBuf> {
+        self.internals.custom_cmd_inputs.sort_unstable();
+        self.internals.custom_cmd_inputs.dedup();
+        std::mem::take(&mut self.internals.custom_cmd_inputs)
     }
 
     pub fn generate<T>(
@@ -267,7 +278,7 @@ impl SoongPackage {
             &targets_to_gen,
             project,
         );
-        targets_map.traverse_from(targets_to_gen.get_targets(), |target| {
+        targets_map.traverse_from(targets_to_gen.get_targets(), false, |target| {
             if !gen.filter_target(target) {
                 return Ok(false);
             }
@@ -280,7 +291,7 @@ impl SoongPackage {
                     gen.generate_object("cc_library_static", target, ctx)?
                 }
                 NinjaRule::CustomCommand(rule_cmd) => {
-                    vec![gen.generate_custom_command(target, rule_cmd)?]
+                    gen.generate_custom_command(target, rule_cmd)?
                 }
                 NinjaRule::None => return Ok(true),
             });
