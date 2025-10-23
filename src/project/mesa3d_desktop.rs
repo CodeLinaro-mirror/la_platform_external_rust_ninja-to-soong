@@ -26,7 +26,6 @@ pub trait Mesa3dProject {
             && !str.contains("libdrm") // dependency
             && !str.starts_with("src/android_stub") // dependencies
             && !str.ends_with("git_sha1.h") // git
-            && !str.ends_with("spv.h") // glslangValidator
     }
 }
 
@@ -46,12 +45,13 @@ where
         _projects_map: &ProjectsMap,
     ) -> Result<String, String> {
         let src_path = ctx.get_android_path(self)?;
-        let ndk_path = get_ndk_path(&ctx.temp_path, ctx)?;
-        let build_path = ctx.temp_path.join(self.get_name());
+        let ndk_path = get_ndk_path(ctx)?;
+        let build_path = ctx.get_temp_path(Path::new(self.get_name()))?;
+        let mesa_clc_build_path =
+            ctx.get_temp_path(&Path::new("mesa_clc").join(self.get_name()))?;
         let script_path = ctx.get_script_path(self);
 
         let mesa_clc_path = if !ctx.skip_build {
-            let mesa_clc_build_path = ctx.temp_path.join("mesa_clc");
             execute_cmd!(
                 "bash",
                 [
@@ -187,15 +187,15 @@ soong_namespace {
         &self,
         _python_binary_path: &Path,
         module: SoongModule,
-    ) -> Result<Option<SoongModule>, String> {
-        Ok(Some(module.add_prop(
+    ) -> Result<SoongModule, String> {
+        Ok(module.add_prop(
             "defaults",
             SoongProp::VecStr(vec![String::from(MESA_PYTHON_DEFAULT)]),
-        )))
+        ))
     }
 
-    fn map_cmd_output(&self, output: &Path) -> PathBuf {
-        PathBuf::from(file_name(output))
+    fn map_cmd_output(&self, output: &Path) -> Option<String> {
+        Some(file_name(output))
     }
     fn map_lib(&self, library: &Path) -> Option<PathBuf> {
         if library.starts_with("src/android_stub")
