@@ -8,14 +8,14 @@ third_party {
   license_type: NOTICE
   last_upgrade_date {
     year: 2025
-    month: 8
-    day: 21
+    month: 9
+    day: 10
   }
   homepage: "https://github.com/rjodinchr/ninja-to-soong"
   identifier {
     type: "Git"
     value: "https://github.com/rjodinchr/ninja-to-soong"
-    version: "36b0d7a77e7d72df3c3ae50f25761ab1ad67d1d1"
+    version: "11cc8892dabbaf7b21443ff40bbb9d22208ae962"
     primary_source: true
   }
 }
