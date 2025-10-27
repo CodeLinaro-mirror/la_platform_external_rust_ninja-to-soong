@@ -42,7 +42,7 @@ jobs:
           set -x
           key_folders=".github/workflows/*.yml"
           if [ "${{ matrix.project }}" == "OpenCL" ]; then
-            projects="clvk clspv llvm-project SPIRV-Tools SPIRV-Headers OpenCL-CTS OpenCL-ICD-Loader OpenCL-Headers clpeak"
+            projects="clvk clspv llvm-project SPIRV-Tools SPIRV-Headers OpenCL-CTS OpenCL-ICD-Loader OpenCL-Headers clpeak libclc"
           elif [ "${{ matrix.project }}" == "fwupd" ]; then
             key_folders="${key_folders} tests/fwupd/build.ninja"
             projects="fwupd"
@@ -85,7 +85,7 @@ jobs:
           do
             bash "tests/${checkout}/checkout.sh" "${{ env.android }}"
           done
-          ${{ env.prefix }} cargo run --features debug_project --release -- --skip-build --aosp-path "${{ env.android }}" ${{ env.projects }} ${{ env.extra_args }}
+          ${{ env.prefix }} cargo run --features debug_project --release -- --clean-tmp --skip-build --aosp-path "${{ env.android }}" ${{ env.projects }} ${{ env.extra_args }}
       - name: Tests w/ cache
         if: steps.checkout-repositories.outputs.cache-hit == 'true'
         shell: bash
