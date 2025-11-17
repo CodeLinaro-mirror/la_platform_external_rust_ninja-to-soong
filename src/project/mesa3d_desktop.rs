@@ -65,18 +65,16 @@ where
             script_path.clone()
         };
 
-        if !ctx.skip_gen_ninja {
-            execute_cmd!(
-                "bash",
-                [
-                    &path_to_string(script_path.join("gen-ninja.sh")),
-                    &path_to_string(&src_path),
-                    &path_to_string(&build_path),
-                    &path_to_string(mesa_clc_path),
-                    &path_to_string(&ndk_path)
-                ]
-            )?;
-        }
+        common::gen_ninja(
+            vec![
+                path_to_string(&src_path),
+                path_to_string(&build_path),
+                path_to_string(mesa_clc_path),
+                path_to_string(&ndk_path),
+            ],
+            ctx,
+            self,
+        )?;
 
         const MESON_GENERATED: &str = "meson_generated";
         let mut package =
@@ -89,18 +87,21 @@ where
             .collect();
 
         common::ninja_build(&build_path, &gen_deps, ctx)?;
-        // Clean libdrm to prevent Soong from parsing blueprints that came with it
+        // Clean libdrm and expat to prevent Soong from parsing blueprints that
+        // came with it.
         if !ctx.skip_gen_ninja {
-            execute_cmd!(
-                "git",
-                [
-                    "-C",
-                    &path_to_string(&src_path),
-                    "clean",
-                    "-xfd",
-                    "subprojects/libdrm*"
-                ]
-            )?;
+            for libname in ["libdrm", "expat"] {
+                execute_cmd!(
+                    "git",
+                    [
+                        "-C",
+                        &path_to_string(&src_path),
+                        "clean",
+                        "-xfd",
+                        format!("subprojects/{}*", libname).as_str()
+                    ]
+                )?;
+            }
         }
 
         package.filter_gen_deps(MESON_GENERATED, &gen_deps)?;
