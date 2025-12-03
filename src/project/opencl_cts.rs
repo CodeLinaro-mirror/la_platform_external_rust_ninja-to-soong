@@ -53,9 +53,6 @@ impl Project for OpenclCts {
     fn get_android_path(&self) -> Result<PathBuf, String> {
         Ok(Path::new("external").join(self.get_name()))
     }
-    fn get_test_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx.test_path.join(self.get_name()))
-    }
     fn generate_package(
         &mut self,
         ctx: &Context,
@@ -72,7 +69,7 @@ impl Project for OpenclCts {
             execute_cmd!(
                 "bash",
                 [
-                    &path_to_string(self.get_test_path(ctx)?.join("gen-ninja.sh")),
+                    &path_to_string(ctx.get_script_path(self).join("gen-ninja.sh")),
                     &path_to_string(&self.src_path),
                     &path_to_string(&build_path),
                     &path_to_string(&ndk_path),
@@ -119,7 +116,7 @@ impl Project for OpenclCts {
             ctx,
         )?;
 
-        let gen_deps = package.get_gen_deps();
+        let gen_deps = package.get_dep_gen_assets();
         let mut spirv_new_data = Vec::new();
         for dep in gen_deps {
             if dep.ends_with("spirv.core.grammar.json") {
@@ -158,7 +155,7 @@ impl Project for OpenclCts {
             );
         }
         self.gen_deps = package
-            .get_gen_deps()
+            .get_dep_gen_assets()
             .into_iter()
             .filter_map(|dep| {
                 if let Ok(strip) = dep.strip_prefix(&self.spirv_headers_path) {

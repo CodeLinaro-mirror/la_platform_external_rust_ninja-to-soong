@@ -11,9 +11,11 @@ use crate::utils::*;
 
 #[derive(Default)]
 pub struct SoongModuleGeneratorInternals {
-    pub deps: Vec<PathBuf>,
+    pub gen_assets: Vec<PathBuf>,
     pub libs: Vec<PathBuf>,
+    pub custom_cmd_inputs: Vec<PathBuf>,
     python_binaries: std::collections::HashSet<String>,
+    python_libraries: std::collections::HashSet<String>,
 }
 
 pub struct SoongModuleGenerator<'a, T>
@@ -150,37 +152,57 @@ where
             })
             .collect()
     }
-    fn get_generated_headers(&mut self, target: &T) -> Result<Vec<String>, String> {
-        let mut gen_headers = Vec::new();
+    fn get_generated_assets(
+        &mut self,
+        target: &T,
+        filter_header: bool,
+    ) -> Result<Vec<String>, String> {
+        let mut gen_assets = Vec::new();
         self.targets_map
-            .traverse_from(target.get_outputs().clone(), |target| {
+            .traverse_from(target.get_outputs().clone(), !filter_header, |target| {
+                if target.get_outputs().len() > 1 {
+                    return Ok(false);
+                }
                 match target.get_rule()? {
                     NinjaRule::CustomCommand(_) => {
-                        gen_headers.extend(target.get_outputs().clone());
+                        gen_assets.extend(target.get_outputs().clone());
                         Ok(true)
                     }
                     _ => Ok(true),
                 }
             })?;
-        Ok(gen_headers
+        Ok(gen_assets
             .iter()
-            .filter_map(|header| {
-                debug_project!("filter_gen_header({header:#?})");
-                if !self.project.filter_gen_header(header) {
-                    self.internals.deps.push(PathBuf::from(header));
-                    return None;
-                } else if self.targets_map.get(header).is_none() {
+            .filter_map(|asset| {
+                if file_ext(asset).starts_with(if filter_header { "c" } else { "h" }) {
                     return None;
                 }
-                Some(match self.targets_to_gen.get_name(header) {
+                debug_project!(
+                    "filter_gen_{0}({asset:#?})",
+                    if filter_header { "header" } else { "source" }
+                );
+                if (filter_header && !self.project.filter_gen_header(asset))
+                    || (!filter_header && !self.project.filter_gen_source(asset))
+                {
+                    self.internals.gen_assets.push(PathBuf::from(asset));
+                    return None;
+                }
+                let Some(target) = self.targets_map.get(asset) else {
+                    self.internals.gen_assets.push(PathBuf::from(asset));
+                    return None;
+                };
+                Some(match self.targets_to_gen.get_name(asset) {
                     Some(name) => path_to_string(name),
-                    None => path_to_id(
-                        Path::new(self.project.get_name())
-                            .join(self.targets_map.get(header).unwrap().get_name()),
-                    ),
+                    None => path_to_id(Path::new(self.project.get_name()).join(target.get_name())),
                 })
             })
             .collect())
+    }
+    fn get_generated_headers(&mut self, target: &T) -> Result<Vec<String>, String> {
+        self.get_generated_assets(target, true)
+    }
+    fn get_generated_sources(&mut self, target: &T) -> Result<Vec<String>, String> {
+        self.get_generated_assets(target, false)
     }
     fn defines_conflict(
         defines: &mut std::collections::HashMap<String, String>,
@@ -260,6 +282,7 @@ where
         cflags.extend(self.get_cflags(target.get_cflags()));
 
         let generated_headers = self.get_generated_headers(target)?;
+        let generated_sources = self.get_generated_sources(target)?;
         let (version_script, link_flags) = target.get_link_flags();
         let link_flags = self.get_link_flags(link_flags);
         whole_static_libs.extend(self.get_libs(target.get_libs_static_whole(), &module_name));
@@ -293,12 +316,20 @@ where
             .add_prop("static_libs", SoongProp::VecStr(static_libs))
             .add_prop("whole_static_libs", SoongProp::VecStr(whole_static_libs))
             .add_prop("local_include_dirs", SoongProp::VecStr(includes))
+            .add_prop("generated_sources", SoongProp::VecStr(generated_sources))
             .add_prop("generated_headers", SoongProp::VecStr(generated_headers));
 
         modules.push(self.project.extend_module(&target_name, module)?);
         Ok(modules)
     }
 
+    fn map_cmd_output(&self, output: &Path) -> String {
+        if output.starts_with("n2s") {
+            path_to_string(output)
+        } else {
+            path_to_string(self.project.map_cmd_output(output))
+        }
+    }
     fn get_cmd(
         &self,
         mut cmd: String,
@@ -307,29 +338,92 @@ where
         outputs: &Vec<PathBuf>,
         deps: Vec<(PathBuf, String)>,
     ) -> String {
-        for output in outputs {
-            let marker = "<output>";
-            let replace_output = path_to_string(self.project.map_cmd_output(output));
-            cmd = cmd
-                .replace(&path_to_string(output), marker)
-                .replace(&format!(" {0}", file_name(output)), &format!(" {marker}"))
-                .replace(marker, &format!("$(location {replace_output})"));
-        }
+        let mut marker_id = 0;
+        let mut markers = Vec::new();
+        let mut replace_with_marker = |froms: Vec<String>, replace: String| {
+            let marker = String::from("<<") + &marker_id.to_string() + ">>";
+            marker_id += 1;
+            for from in froms {
+                cmd = cmd.replace(&from, &marker);
+            }
+            markers.push((marker, replace));
+        };
+
         for input in &inputs {
-            let replace_input = path_to_string(strip_prefix(
-                canonicalize_path(input, self.build_path),
-                self.src_path,
-            ));
-            cmd = cmd.replace(
-                &path_to_string(input),
-                &format!("$(location {replace_input})"),
-            )
+            let canonicalize_input = path_to_string(canonicalize_path(input, self.build_path));
+            let input_string = path_to_string(&input);
+            let froms = if input_string.contains(&canonicalize_input) {
+                vec![input_string, canonicalize_input]
+            } else {
+                vec![canonicalize_input, input_string]
+            };
+            replace_with_marker(
+                froms,
+                format!(
+                    "$(location {0})",
+                    path_to_string(strip_prefix(
+                        canonicalize_path(input, self.build_path),
+                        self.src_path,
+                    ))
+                ),
+            );
         }
         for (dep, dep_target_name) in deps {
-            cmd = cmd.replace(
-                &path_to_string(&dep),
-                &format!("$(location :{dep_target_name})"),
-            )
+            replace_with_marker(
+                vec![
+                    path_to_string(canonicalize_path(&dep, self.build_path)),
+                    path_to_string(&dep),
+                ],
+                format!("$(location :{dep_target_name})"),
+            );
+        }
+        for output in outputs {
+            replace_with_marker(
+                vec![
+                    path_to_string(canonicalize_path(output, self.build_path)),
+                    path_to_string(output),
+                    file_name(output),
+                ],
+                format!(
+                    "$(location {0})",
+                    path_to_string(self.map_cmd_output(output))
+                ),
+            );
+        }
+        for input in &inputs {
+            let canonicalize_input = canonicalize_path(input, self.build_path);
+            replace_with_marker(
+                vec![
+                    path_to_string(canonicalize_input.parent().unwrap()),
+                    path_to_string(input.parent().unwrap()),
+                ],
+                format!(
+                    "$(location {0})/..",
+                    path_to_string(strip_prefix(&canonicalize_input, self.src_path,))
+                ),
+            );
+        }
+        for output in outputs {
+            let output_string = path_to_string(output.parent().unwrap());
+            let canonicalize_output = canonicalize_path(&output_string, self.build_path);
+            let stripped_output = strip_prefix(&canonicalize_output, self.build_path.join("n2s"));
+            let mut froms = vec![
+                path_to_string(&canonicalize_output),
+                path_to_string(canonicalize_path(&stripped_output, self.build_path)),
+            ];
+            if !output_string.is_empty() {
+                froms.push(output_string);
+            }
+            replace_with_marker(
+                froms,
+                format!(
+                    "$$(dirname $(location {0}))",
+                    path_to_string(self.map_cmd_output(output))
+                ),
+            );
+        }
+        for (marker, location) in markers {
+            cmd = cmd.replace(&marker, &location);
         }
         if let Some((rsp_file, rsp_content)) = rule_cmd.rsp_info {
             let rsp_inputs = rsp_content
@@ -362,6 +456,19 @@ where
         }
         cmd
     }
+    fn get_dep_id(&self, input: &PathBuf) -> String {
+        let Some(target) = self.targets_map.get(&input) else {
+            return path_to_id(Path::new(self.project.get_name()).join(&input));
+        };
+        return if target.get_outputs().len() > 1 {
+            path_to_id(Path::new(self.project.get_name()).join(target.get_name()))
+                + "{"
+                + &path_to_string(&input)
+                + "}"
+        } else {
+            path_to_id(Path::new(self.project.get_name()).join(target.get_name()))
+        };
+    }
     fn get_cmd_inputs(
         &self,
         inputs: Vec<PathBuf>,
@@ -378,8 +485,7 @@ where
                     }
                 }
                 if canonicalize_path(&input, self.build_path).starts_with(self.build_path) {
-                    let dep_id = path_to_id(Path::new(self.project.get_name()).join(&input));
-                    deps.push((input, dep_id));
+                    deps.push((input.clone(), self.get_dep_id(&input)));
                     return None;
                 }
                 Some(input)
@@ -389,24 +495,64 @@ where
     fn get_tool_module(
         &mut self,
         tool: &str,
+        python_inputs: Vec<PathBuf>,
     ) -> Result<Option<(String, Option<Vec<SoongModule>>)>, String> {
         if !tool.ends_with(".py") {
             return Ok(None);
         }
         let tool_module = path_to_id(Path::new(self.project.get_name()).join(&tool));
         if !self.internals.python_binaries.contains(&tool_module) {
+            let mut modules = Vec::new();
+            let (src, main) = if file_stem(Path::new(tool)).contains(".") {
+                let new_tool = path_to_id(PathBuf::from(tool)) + ".py";
+                let name = path_to_id(Path::new(self.project.get_name()).join(&new_tool));
+                modules.push(
+                    SoongModule::new("genrule")
+                        .add_prop("name", SoongProp::Str(name.clone()))
+                        .add_prop("cmd", SoongProp::Str(String::from("cp $(in) $(out)")))
+                        .add_prop("srcs", SoongProp::VecStr(vec![String::from(tool)]))
+                        .add_prop("out", SoongProp::VecStr(vec![new_tool.clone()])),
+                );
+                (String::from(":") + &name, new_tool)
+            } else {
+                (String::from(tool), String::from(tool))
+            };
+
+            let mut srcs = Vec::new();
+            for python_input in python_inputs {
+                let name = path_to_id(
+                    Path::new(self.project.get_name())
+                        .join(&python_input)
+                        .join("cp"),
+                );
+                let lib_full_name = path_to_string(&python_input);
+                if !self.internals.python_libraries.contains(&lib_full_name) {
+                    modules.push(
+                        SoongModule::new("genrule")
+                            .add_prop("name", SoongProp::Str(name.clone()))
+                            .add_prop("cmd", SoongProp::Str(String::from("cp $(in) $(out)")))
+                            .add_prop("srcs", SoongProp::VecStr(vec![lib_full_name.clone()]))
+                            .add_prop("out", SoongProp::VecStr(vec![file_name(&python_input)])),
+                    );
+                    self.internals.python_libraries.insert(lib_full_name);
+                }
+                srcs.push(String::from(":") + &name);
+            }
+
+            srcs.push(src);
             let Some(module) = self.project.extend_python_binary_host(
                 &self.src_path.join(&tool),
                 SoongModule::new("python_binary_host")
                     .add_prop("name", SoongProp::Str(tool_module.clone()))
-                    .add_prop("main", SoongProp::Str(String::from(tool)))
-                    .add_prop("srcs", SoongProp::VecStr(vec![String::from(tool)])),
+                    .add_prop("main", SoongProp::Str(main))
+                    .add_prop("srcs", SoongProp::VecStr(srcs)),
             )?
             else {
                 return Ok(None);
             };
             self.internals.python_binaries.insert(tool_module.clone());
-            return Ok(Some((tool_module, Some(vec![module]))));
+            modules.push(module);
+            return Ok(Some((tool_module, Some(modules))));
         }
         Ok(Some((tool_module, None)))
     }
@@ -431,7 +577,6 @@ where
                 None => cmd.replace(str::from_utf8(&cmd.as_bytes()[begin..]).unwrap(), ""),
             };
         }
-        cmd = cmd.replace(&path_to_string_with_separator(self.build_path), "");
         let tool_location = String::from("$(location) ");
         let (tool, mut cmd) = if let Some((tool, cmd)) = cmd.split_once(" ") {
             (String::from(tool), tool_location + cmd)
@@ -456,16 +601,41 @@ where
             canonicalize_path(&tool, self.build_path),
             self.src_path,
         ));
+        let python_inputs = inputs
+            .iter()
+            .filter_map(|input| {
+                if path_to_string(input).ends_with(".py") {
+                    Some(strip_prefix(
+                        canonicalize_path(input, self.build_path),
+                        self.src_path,
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
 
-        if let Some((tool_module, some_modules)) = self.get_tool_module(&tool)? {
-            if let Some(modules) = some_modules {
+        if let Some((tool_module, some_modules)) = self.get_tool_module(&tool, python_inputs)? {
+            return if let Some(modules) = some_modules {
                 Ok((Vec::new(), vec![tool_module], modules, cmd))
             } else {
                 Ok((Vec::new(), vec![tool_module], Vec::new(), cmd))
-            }
-        } else {
-            Ok((vec![tool], Vec::new(), Vec::new(), cmd))
+            };
         }
+        let tool_name = file_name(Path::new(&tool));
+        if ["bison", "flex"].contains(&tool_name.as_str()) {
+            return Ok((
+                Vec::new(),
+                vec![tool_name.clone(), String::from("m4")],
+                Vec::new(),
+                String::from("M4=$(location m4) ")
+                    + &cmd.replace(
+                        "$(location)",
+                        &(String::from("$(location ") + &tool_name + ")"),
+                    ),
+            ));
+        }
+        Ok((vec![tool], Vec::new(), Vec::new(), cmd))
     }
     pub fn generate_custom_command(
         &mut self,
@@ -489,13 +659,19 @@ where
             .collect::<Vec<String>>();
         for (dep, dep_target_name) in &deps {
             sources.push(format!(":{dep_target_name}"));
-            self.internals.deps.push(dep.clone());
+            if let Some(dep_target) = self.targets_map.get(dep) {
+                if !self.filter_target(dep_target) {
+                    self.internals.custom_cmd_inputs.push(dep.clone());
+                }
+            } else {
+                self.internals.custom_cmd_inputs.push(dep.clone());
+            }
         }
         let target_outputs = target.get_outputs();
         let cmd = self.get_cmd(cmd, rule_cmd, inputs, target_outputs, deps);
         let outputs = target_outputs
             .iter()
-            .map(|output| path_to_string(self.project.map_cmd_output(output)))
+            .map(|output| path_to_string(self.map_cmd_output(output)))
             .collect();
         let target_name = target.get_name();
         let module_name = match self.targets_to_gen.get_name(&target_name) {

@@ -6,9 +6,17 @@ set -xe
 DEST="$1"
 SCRIPT_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
-bash "${SCRIPT_DIR}/../../../utils/checkout.sh" https://gitlab.freedesktop.org/mattst88/mesa.git 4218d96382d9b2d308614436470619ee8d87e146 "${DEST}/vendor/google/graphics/mesa3d/desktop-intel"
+bash "${SCRIPT_DIR}/../../checkout.sh" https://gitlab.freedesktop.org/mesa/mesa a30a465cba30e2c1aea3b153792910cf891f3aeb "${DEST}/vendor/google/graphics/mesa3d/desktop-intel"
 
-MAJOR_VERSION=17
+for patch in \
+    "mesa-a8ab696033e.patch" \
+    "mesa-2f9fd1768ae.patch" \
+    "mesa-c8b10b4512c.patch" 
+do
+    git -C "${DEST}/vendor/google/graphics/mesa3d/desktop-intel" apply "${SCRIPT_DIR}/../patches/${patch}"
+done
+
+MAJOR_VERSION=19
 sudo apt install \
      meson-1.5 \
      libclang-${MAJOR_VERSION}-dev \

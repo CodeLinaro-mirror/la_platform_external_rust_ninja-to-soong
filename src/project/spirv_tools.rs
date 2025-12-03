@@ -17,9 +17,6 @@ impl Project for SpirvTools {
     fn get_android_path(&self) -> Result<PathBuf, String> {
         Ok(Path::new("external").join(self.get_name()))
     }
-    fn get_test_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx.test_path.join(self.get_name()))
-    }
     fn generate_package(
         &mut self,
         ctx: &Context,
@@ -34,7 +31,7 @@ impl Project for SpirvTools {
             execute_cmd!(
                 "bash",
                 [
-                    &path_to_string(self.get_test_path(ctx)?.join("gen-ninja.sh")),
+                    &path_to_string(ctx.get_script_path(self).join("gen-ninja.sh")),
                     &path_to_string(&src_path),
                     &path_to_string(&self.build_path),
                     &path_to_string(&self.spirv_headers_path),
@@ -43,13 +40,14 @@ impl Project for SpirvTools {
         }
 
         let generate_vksp_deps = !ctx.copy_to_aosp;
-        const GENERATED_TABLES: &str = "SPIRV-Tools_core_tables";
+        const GENERATED_TABLES_BODY: &str = "SPIRV-Tools_core_tables_body";
+        const GENERATED_TABLES_HEADER: &str = "SPIRV-Tools_core_tables_header";
         let mut targets_to_gen =
             NinjaTargetsToGenMap::from(&Dep::SpirvToolsTargets.get_ninja_targets(projects_map)?);
         if generate_vksp_deps {
             targets_to_gen = targets_to_gen
-                .push(target!("core_tables_body.inc", GENERATED_TABLES))
-                .push(target!("core_tables_header.inc", GENERATED_TABLES))
+                .push(target!("core_tables_body.inc", GENERATED_TABLES_BODY))
+                .push(target!("core_tables_header.inc", GENERATED_TABLES_HEADER))
         }
         let mut package = SoongPackage::new(
             &[],
@@ -73,7 +71,7 @@ impl Project for SpirvTools {
             vec![String::from("include")],
         ));
         self.gen_deps = package
-            .get_gen_deps()
+            .get_dep_custom_cmd_inputs()
             .into_iter()
             .map(|header| path_to_string(strip_prefix(header, &self.spirv_headers_path)))
             .collect();
@@ -86,10 +84,16 @@ impl Project for SpirvTools {
 cc_library_headers {{
     name: "SPIRV-Tools-sources",
     header_libs: ["{0}"],
-    generated_headers: ["{GENERATED_TABLES}"],
+    generated_headers: [
+        "{GENERATED_TABLES_BODY}",
+        "{GENERATED_TABLES_HEADER}",
+    ],
     export_include_dirs: ["."],
     export_header_lib_headers: ["{0}"],
-    export_generated_headers: ["{GENERATED_TABLES}"],
+    export_generated_headers: [
+        "{GENERATED_TABLES_BODY}",
+        "{GENERATED_TABLES_HEADER}",
+    ],
     vendor_available: true,
 }}
 "#,
