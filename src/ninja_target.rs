@@ -82,6 +82,7 @@ pub struct NinjaTargetToGenMapEntry {
     pub stem: Option<String>,
     pub module_type: Option<String>,
 }
+
 pub struct NinjaTargetToGen {
     pub path: String,
     pub entry: NinjaTargetToGenMapEntry,
