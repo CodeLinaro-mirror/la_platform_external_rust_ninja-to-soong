@@ -65,18 +65,16 @@ where
             script_path.clone()
         };
 
-        if !ctx.skip_gen_ninja {
-            execute_cmd!(
-                "bash",
-                [
-                    &path_to_string(script_path.join("gen-ninja.sh")),
-                    &path_to_string(&src_path),
-                    &path_to_string(&build_path),
-                    &path_to_string(mesa_clc_path),
-                    &path_to_string(&ndk_path)
-                ]
-            )?;
-        }
+        common::gen_ninja(
+            vec![
+                path_to_string(&src_path),
+                path_to_string(&build_path),
+                path_to_string(mesa_clc_path),
+                path_to_string(&ndk_path),
+            ],
+            ctx,
+            self,
+        )?;
 
         const MESON_GENERATED: &str = "meson_generated";
         let mut package =
@@ -89,18 +87,21 @@ where
             .collect();
 
         common::ninja_build(&build_path, &gen_deps, ctx)?;
-        // Clean libdrm to prevent Soong from parsing blueprints that came with it
+        // Clean libdrm and expat to prevent Soong from parsing blueprints that
+        // came with it.
         if !ctx.skip_gen_ninja {
-            execute_cmd!(
-                "git",
-                [
-                    "-C",
-                    &path_to_string(&src_path),
-                    "clean",
-                    "-xfd",
-                    "subprojects/libdrm*"
-                ]
-            )?;
+            for libname in ["libdrm", "expat"] {
+                execute_cmd!(
+                    "git",
+                    [
+                        "-C",
+                        &path_to_string(&src_path),
+                        "clean",
+                        "-xfd",
+                        format!("subprojects/{}*", libname).as_str()
+                    ]
+                )?;
+            }
         }
 
         package.filter_gen_deps(MESON_GENERATED, &gen_deps)?;
@@ -142,42 +143,39 @@ soong_namespace {
         mut module: SoongModule,
     ) -> Result<SoongModule, String> {
         if let Some(prop) = module.get_prop("out") {
-            match prop.get_prop() {
-                SoongProp::VecStr(mut outs) => {
-                    if outs.len() == 1 && file_ext(Path::new(&outs[0])).starts_with("h") {
-                        let mut target = target.parent().unwrap();
-                        let mut cmd_suffix = String::new();
-                        while !target.ends_with("src") {
-                            let prefix = file_name(&target);
-                            target = target.parent().unwrap();
-                            let prev_out = outs.last().unwrap();
-                            let new_out = path_to_string(Path::new(&prefix).join(prev_out));
-                            cmd_suffix = cmd_suffix
-                                + "; cp $(location "
-                                + prev_out
-                                + ") $(location "
-                                + &new_out
-                                + ")";
-                            outs.push(new_out);
-                        }
-                        module.update_prop("out", |_| Ok(SoongProp::VecStr(outs.clone())))?;
-                        module.update_prop("cmd", |prop| {
-                            match prop {
-                                SoongProp::Str(cmd) => {
-                                    return Ok(SoongProp::Str(
-                                        cmd.replace(
-                                            "$(out)",
-                                            &(String::from("$(location ") + &outs[0] + ")"),
-                                        ) + &cmd_suffix,
-                                    ));
-                                }
-                                _ => (),
-                            }
-                            return Ok(prop);
-                        })?;
+            if let SoongProp::VecStr(mut outs) = prop.get_prop() {
+                if outs.len() == 1 && file_ext(Path::new(&outs[0])).starts_with("h") {
+                    let mut target = target.parent().unwrap();
+                    let mut cmd_suffix = String::new();
+                    while !target.ends_with("src") {
+                        let prefix = file_name(&target);
+                        target = target.parent().unwrap();
+                        let prev_out = outs.last().unwrap();
+                        let new_out = path_to_string(Path::new(&prefix).join(prev_out));
+                        cmd_suffix = cmd_suffix
+                            + "; cp $(location "
+                            + prev_out
+                            + ") $(location "
+                            + &new_out
+                            + ")";
+                        outs.push(new_out);
                     }
+                    module.update_prop("out", |_| Ok(SoongProp::VecStr(outs.clone())))?;
+                    module.update_prop("cmd", |prop| {
+                        match prop {
+                            SoongProp::Str(cmd) => {
+                                return Ok(SoongProp::Str(
+                                    cmd.replace(
+                                        "$(out)",
+                                        &(String::from("$(location ") + &outs[0] + ")"),
+                                    ) + &cmd_suffix,
+                                ));
+                            }
+                            _ => (),
+                        }
+                        return Ok(prop);
+                    })?;
                 }
-                _ => (),
             }
         }
         Ok(module.add_prop("vendor_available", SoongProp::Bool(true)))
