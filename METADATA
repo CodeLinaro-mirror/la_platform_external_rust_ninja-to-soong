@@ -7,15 +7,15 @@ description: "Generate Soong files from Ninja"
 third_party {
   license_type: NOTICE
   last_upgrade_date {
-    year: 2025
-    month: 12
-    day: 19
+    year: 2026
+    month: 1
+    day: 8
   }
   homepage: "https://github.com/rjodinchr/ninja-to-soong"
   identifier {
     type: "Git"
     value: "https://github.com/rjodinchr/ninja-to-soong"
-    version: "295ece2b3f4e0f21c7626bb919f2eed2cdcd5768"
+    version: "bd3a6cfbbf8bdd4a850946bc76d57172f0d16b0a"
     primary_source: true
   }
 }
