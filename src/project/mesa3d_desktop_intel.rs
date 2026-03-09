@@ -6,10 +6,11 @@ use super::*;
 #[derive(Default)]
 pub struct Mesa3DDesktopIntel {
     src_path: PathBuf,
+    assets_to_filter: Vec<PathBuf>,
 }
 
-const DEFAULTS: &str = "mesa3d-desktop-intel-defaults";
-const RAW_DEFAULTS: &str = "mesa3d-desktop-intel-raw-defaults";
+const DEFAULTS: &str = "desktop-mesa3d-intel-defaults";
+const RAW_DEFAULTS: &str = "desktop-mesa3d-intel-raw-defaults";
 
 impl Mesa3DDesktopIntel {
     fn get_intel_tools_targets(&self, build_path: &Path) -> Result<Vec<NinjaTargetToGen>, String> {
@@ -22,7 +23,7 @@ impl Mesa3DDesktopIntel {
                 }
                 Some(target!(
                     format!("src/intel/tools/{name}"),
-                    format!("mesa3d_desktop-intel_tools_{name}"),
+                    format!("desktop_mesa3d_intel_tools_{name}"),
                     name
                 ))
             })
@@ -32,7 +33,7 @@ impl Mesa3DDesktopIntel {
 
 impl mesa3d_desktop::Mesa3dProject for Mesa3DDesktopIntel {
     fn get_name(&self) -> &'static str {
-        "mesa3d/desktop-intel"
+        "desktop/mesa3d/intel"
     }
 
     fn get_subprojects_path(&self) -> String {
@@ -40,21 +41,8 @@ impl mesa3d_desktop::Mesa3dProject for Mesa3DDesktopIntel {
     }
 
     fn asset_filter(&self, asset: &Path) -> bool {
-        let asset = path_to_string(asset);
-        for name in [
-            // vtn_bindgen2
-            "_shaders_binding.cpp",
-            "_shaders_binding.h",
-        ] {
-            if asset.ends_with(name) {
-                return false;
-            }
-        }
-        if asset.contains("expat") {
-            return false;
-        }
-
-        true
+        !self.assets_to_filter.contains(&PathBuf::from(asset))
+            && !path_to_string(asset).contains("expat")
     }
 
     fn create_package(
@@ -64,30 +52,33 @@ impl mesa3d_desktop::Mesa3dProject for Mesa3DDesktopIntel {
         build_path: &Path,
         ndk_path: &Path,
         meson_generated: &str,
+        targets_map: NinjaTargetsMap<MesonNinjaTarget>,
     ) -> Result<SoongPackage, String> {
         self.src_path = PathBuf::from(src_path);
 
         let mut targets = vec![
             target!(
                 "src/intel/vulkan/libvulkan_intel.so",
-                "mesa3d_desktop-intel_libvulkan_intel",
+                "desktop_mesa3d_intel_libvulkan_intel",
                 "vulkan.intel"
             ),
             target!(
                 "src/tool/pps/pps-producer",
-                "mesa3d_desktop-intel_pps-producer",
+                "desktop_mesa3d_intel_pps-producer",
                 "pps-producer"
             ),
             target!(
                 "src/tool/pps/libgpudataproducer.so",
-                "mesa3d_desktop-intel_libgpudataproducer",
+                "desktop_mesa3d_intel_libgpudataproducer",
                 "libgpudataproducer"
             ),
         ];
         targets.extend(self.get_intel_tools_targets(build_path)?);
+        let targets_to_gen = NinjaTargetsToGenMap::from(&targets);
+        self.assets_to_filter = Self::extract_assets_to_filter(&targets_to_gen, &targets_map)?;
         SoongPackage::new(
             &["//visibility:public"],
-            "mesa3d_desktop_intel_licenses",
+            "desktop_mesa3d_intel_licenses",
             &[
                 "SPDX-license-identifier-MIT",
                 "SPDX-license-identifier-Apache-2.0",
@@ -101,9 +92,9 @@ impl mesa3d_desktop::Mesa3dProject for Mesa3DDesktopIntel {
                 "licenses/GPL-2.0-only",
             ],
         )
-        .generate(
-            NinjaTargetsToGenMap::from(&targets),
-            parse_build_ninja::<MesonNinjaTarget>(&build_path)?,
+        .generate_from_map(
+            targets_to_gen,
+            targets_map,
             &self.src_path,
             &ndk_path,
             &build_path,
@@ -116,7 +107,7 @@ impl mesa3d_desktop::Mesa3dProject for Mesa3DDesktopIntel {
     fn get_default_module(&self, package: &SoongPackage) -> Result<SoongModule, String> {
         Ok(SoongModule::new("cc_defaults")
             .add_prop("name", SoongProp::Str(String::from(DEFAULTS)))
-            .add_props(package.get_props("mesa3d_desktop-intel_pps-producer", vec!["cflags"])?)
+            .add_props(package.get_props("desktop_mesa3d_intel_pps-producer", vec!["cflags"])?)
             .add_prop(
                 "defaults",
                 SoongProp::VecStr(vec![String::from(RAW_DEFAULTS)]),
