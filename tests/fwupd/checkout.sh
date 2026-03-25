@@ -1,7 +1,3 @@
-#!/usr/bin/env bash
-# Copyright 2026 ninja-to-soong authors
-# SPDX-License-Identifier: Apache-2.0
-
 set -xe
 
 echo "Not used in CI because it has too many deps complicated to setup here"
