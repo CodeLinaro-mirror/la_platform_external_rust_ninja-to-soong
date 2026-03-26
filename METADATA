@@ -9,13 +9,13 @@ third_party {
   last_upgrade_date {
     year: 2026
     month: 3
-    day: 19
+    day: 26
   }
   homepage: "https://github.com/rjodinchr/ninja-to-soong"
   identifier {
     type: "Git"
     value: "https://github.com/rjodinchr/ninja-to-soong"
-    version: "3801a0339cc5bf03e7ee0d659edc480281a4c1da"
+    version: "f4ab2b9d5cd97d93bd1b4bb3aa59dfe08c02901a"
     primary_source: true
   }
 }
