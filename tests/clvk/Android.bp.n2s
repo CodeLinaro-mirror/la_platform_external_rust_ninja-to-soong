@@ -5,7 +5,7 @@
 // *** DO NOT MODIFY MANUALLY ***
 // ******************************
 //
-// https://github.com/rjodinchr/ninja-to-soong
+// https://github.com/google/ninja-to-soong
 //
 // CI version, no wildcard generated
 //
@@ -180,7 +180,10 @@ cc_test {
         "-DCOMPILER_AVAILABLE=1",
         "-Wno-missing-braces",
     ],
-    shared_libs: ["libclvk"],
+    shared_libs: [
+        "libclvk",
+        "libz",
+    ],
     static_libs: [
         "llvm-project_lib_libLLVMDemangle_a",
         "llvm-project_lib_libLLVMSupport_a",
