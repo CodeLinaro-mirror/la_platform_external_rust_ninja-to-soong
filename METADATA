@@ -11,10 +11,10 @@ third_party {
     month: 3
     day: 26
   }
-  homepage: "https://github.com/rjodinchr/ninja-to-soong"
+  homepage: "https://github.com/google/ninja-to-soong"
   identifier {
     type: "Git"
-    value: "https://github.com/rjodinchr/ninja-to-soong"
+    value: "https://github.com/google/ninja-to-soong"
     version: "f4ab2b9d5cd97d93bd1b4bb3aa59dfe08c02901a"
     primary_source: true
   }
