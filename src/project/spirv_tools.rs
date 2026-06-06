@@ -7,54 +7,46 @@ use super::*;
 pub struct SpirvTools {
     build_path: PathBuf,
     spirv_headers_path: PathBuf,
-    gen_deps: Vec<PathBuf>,
+    gen_deps: Vec<String>,
 }
 
 impl Project for SpirvTools {
     fn get_name(&self) -> &'static str {
         "SPIRV-Tools"
     }
-    fn get_android_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx
-            .get_android_path()?
-            .join("external")
-            .join(self.get_name()))
-    }
-    fn get_test_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx.test_path.join(self.get_name()))
+    fn get_android_path(&self) -> Result<PathBuf, String> {
+        Ok(Path::new("external").join(self.get_name()))
     }
     fn generate_package(
         &mut self,
         ctx: &Context,
         projects_map: &ProjectsMap,
     ) -> Result<String, String> {
-        let src_path = self.get_android_path(ctx)?;
-        self.build_path = ctx.temp_path.join(self.get_name());
+        let src_path = ctx.get_android_path(self)?;
+        self.build_path = ctx.get_temp_path(Path::new(self.get_name()))?;
         let ndk_path = PathBuf::from("SPIRV-Tools-ndk");
         self.spirv_headers_path = ProjectId::SpirvHeaders.get_android_path(projects_map, ctx)?;
 
-        if !ctx.skip_gen_ninja {
-            execute_cmd!(
-                "bash",
-                [
-                    &path_to_string(self.get_test_path(ctx)?.join("gen-ninja.sh")),
-                    &path_to_string(&src_path),
-                    &path_to_string(&self.build_path),
-                    &path_to_string(&self.spirv_headers_path),
-                ]
-            )?;
-        }
+        common::gen_ninja(
+            &src_path,
+            &self.build_path,
+            vec![path_to_string(&self.spirv_headers_path)],
+            ctx,
+            self,
+        )?;
 
+        const GENERATED_TABLES_BODY: &str = "SPIRV-Tools_core_tables_body";
+        const GENERATED_TABLES_HEADER: &str = "SPIRV-Tools_core_tables_header";
         let mut package = SoongPackage::new(
-            &["//external/clvk", "//external/OpenCL-CTS"],
+            &[],
             "SPIRV-Tools_license",
             &["SPDX-license-identifier-Apache-2.0"],
             &["LICENSE"],
         )
         .generate(
-            NinjaTargetsToGenMap::from_dep(Dep::SpirvToolsTargets.get(projects_map)?).push(
-                target_typed!("tools/spirv-as", "cc_binary_host", "spirv-as"),
-            ),
+            NinjaTargetsToGenMap::from(&Dep::SpirvToolsTargets.get_ninja_targets(projects_map)?)
+                .push(target!("core_tables_body.inc", GENERATED_TABLES_BODY))
+                .push(target!("core_tables_header.inc", GENERATED_TABLES_HEADER)),
             parse_build_ninja::<CmakeNinjaTarget>(&self.build_path)?,
             &src_path,
             &ndk_path,
@@ -63,27 +55,46 @@ impl Project for SpirvTools {
             self,
             ctx,
         )?
+        .add_visibilities(Dep::SpirvToolsTargets.get_visibilities(projects_map)?)
         .add_module(SoongModule::new_cc_library_headers(
             CcLibraryHeaders::SpirvTools,
             vec![String::from("include")],
         ));
-        self.gen_deps = package.get_gen_deps();
+        self.gen_deps = package
+            .get_dep_custom_cmd_inputs()
+            .into_iter()
+            .map(|header| path_to_string(strip_prefix(header, &self.spirv_headers_path)))
+            .collect();
 
-        package.print(ctx)
+        package
+            .add_raw_suffix(&format!(
+                r#"
+cc_library_headers {{
+    name: "SPIRV-Tools-sources",
+    header_libs: ["{0}"],
+    generated_headers: [
+        "{GENERATED_TABLES_BODY}",
+        "{GENERATED_TABLES_HEADER}",
+    ],
+    export_include_dirs: ["."],
+    export_header_lib_headers: ["{0}"],
+    export_generated_headers: [
+        "{GENERATED_TABLES_BODY}",
+        "{GENERATED_TABLES_HEADER}",
+    ],
+    vendor_available: true,
+}}
+"#,
+                CcLibraryHeaders::SpirvHeadersUnified1.str()
+            ))
+            .print(ctx)
     }
 
-    fn get_deps_prefix(&self) -> Vec<(PathBuf, Dep)> {
-        vec![(self.spirv_headers_path.clone(), Dep::SpirvHeaders)]
-    }
-    fn get_deps(&self, dep: Dep) -> Vec<PathBuf> {
-        match dep {
-            Dep::SpirvHeaders => self
-                .gen_deps
-                .iter()
-                .map(|header| strip_prefix(header, &self.spirv_headers_path))
-                .collect(),
-            _ => Vec::new(),
-        }
+    fn get_deps(&self, _dep: Dep) -> Vec<NinjaTargetToGen> {
+        self.gen_deps
+            .iter()
+            .map(|header| target!(header.as_str()))
+            .collect()
     }
 
     fn extend_module(&self, target: &Path, mut module: SoongModule) -> Result<SoongModule, String> {
@@ -114,6 +125,24 @@ impl Project for SpirvTools {
         Ok(module
             .add_prop("vendor_available", SoongProp::Bool(true))
             .add_prop("host_supported", SoongProp::Bool(true)))
+    }
+    fn extend_python_binary_host(
+        &self,
+        _python_binary_path: &Path,
+        module: SoongModule,
+    ) -> Result<SoongModule, String> {
+        Ok(module.extend_prop("srcs", vec!["utils/Table/*.py"])?)
+    }
+
+    fn map_cmd_input(&self, input: &Path) -> Option<String> {
+        if input.starts_with(&self.spirv_headers_path) {
+            return Some(Dep::SpirvHeaders.get_id(
+                input,
+                &self.spirv_headers_path,
+                &self.build_path,
+            ));
+        }
+        None
     }
 
     fn filter_cflag(&self, _cflag: &str) -> bool {

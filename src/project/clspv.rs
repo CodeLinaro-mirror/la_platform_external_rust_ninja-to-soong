@@ -8,56 +8,48 @@ pub struct Clspv {
     build_path: PathBuf,
     spirv_headers_path: PathBuf,
     llvm_project_path: PathBuf,
-    gen_deps: Vec<PathBuf>,
+    gen_deps: HashMap<Dep, Vec<String>>,
 }
 
 impl Project for Clspv {
     fn get_name(&self) -> &'static str {
         "clspv"
     }
-    fn get_android_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx
-            .get_android_path()?
-            .join("external")
-            .join(self.get_name()))
-    }
-    fn get_test_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx.test_path.join(self.get_name()))
+    fn get_android_path(&self) -> Result<PathBuf, String> {
+        Ok(Path::new("external").join(self.get_name()))
     }
     fn generate_package(
         &mut self,
         ctx: &Context,
         projects_map: &ProjectsMap,
     ) -> Result<String, String> {
-        let src_path = self.get_android_path(ctx)?;
-        self.build_path = ctx.temp_path.join(self.get_name());
-        let ndk_path = get_ndk_path(&ctx.temp_path, ctx)?;
+        let src_path = ctx.get_android_path(self)?;
+        self.build_path = ctx.get_temp_path(Path::new(self.get_name()))?;
+        let ndk_path = get_ndk_path(ctx)?;
         self.spirv_headers_path = ProjectId::SpirvHeaders.get_android_path(projects_map, ctx)?;
         self.llvm_project_path = ProjectId::LlvmProject.get_android_path(projects_map, ctx)?;
 
-        if !ctx.skip_gen_ninja {
-            execute_cmd!(
-                "bash",
-                [
-                    &path_to_string(self.get_test_path(ctx)?.join("gen-ninja.sh")),
-                    &path_to_string(&src_path),
-                    &path_to_string(&self.build_path),
-                    &path_to_string(&ndk_path),
-                    &path_to_string(&self.spirv_headers_path),
-                    &path_to_string(ProjectId::SpirvTools.get_android_path(projects_map, ctx)?),
-                    &path_to_string(&self.llvm_project_path),
-                ]
-            )?;
-        }
+        common::gen_ninja(
+            &src_path,
+            &self.build_path,
+            vec![
+                path_to_string(&ndk_path),
+                path_to_string(&self.spirv_headers_path),
+                path_to_string(ProjectId::SpirvTools.get_android_path(projects_map, ctx)?),
+                path_to_string(&self.llvm_project_path),
+            ],
+            ctx,
+            self,
+        )?;
 
         let mut package = SoongPackage::new(
-            &["//external/clvk"],
+            &[],
             "clspv_license",
             &["SPDX-license-identifier-Apache-2.0"],
             &["LICENSE"],
         )
         .generate(
-            NinjaTargetsToGenMap::from_dep(Dep::ClspvTargets.get(projects_map)?),
+            NinjaTargetsToGenMap::from(&Dep::ClspvTargets.get_ninja_targets(projects_map)?),
             parse_build_ninja::<CmakeNinjaTarget>(&self.build_path)?,
             &src_path,
             &ndk_path,
@@ -65,47 +57,55 @@ impl Project for Clspv {
             None,
             self,
             ctx,
-        )?;
-        self.gen_deps = package.get_gen_deps();
+        )?
+        .add_visibilities(Dep::ClspvTargets.get_visibilities(projects_map)?);
+
+        let gen_deps = package.get_dep_custom_cmd_inputs();
+        self.gen_deps.insert(
+            Dep::ClangHeaders,
+            gen_deps
+                .iter()
+                .filter_map(|dep| {
+                    if let Ok(strip) = dep.strip_prefix(&self.llvm_project_path) {
+                        return Some(path_to_string(strip));
+                    }
+                    None
+                })
+                .collect(),
+        );
+        self.gen_deps.insert(
+            Dep::LibclcBins,
+            gen_deps
+                .iter()
+                .filter_map(|dep| {
+                    let file_name = file_name(dep);
+                    if file_name == "libclc.bc" {
+                        return Some(path_to_string(strip_prefix(dep, "/libclc")));
+                    }
+                    None
+                })
+                .collect(),
+        );
+        self.gen_deps.insert(
+            Dep::SpirvHeaders,
+            gen_deps
+                .iter()
+                .filter_map(|dep| {
+                    if let Ok(strip) = dep.strip_prefix(&self.spirv_headers_path) {
+                        return Some(path_to_string(strip));
+                    }
+                    None
+                })
+                .collect(),
+        );
 
         package.print(ctx)
     }
 
-    fn get_deps_prefix(&self) -> Vec<(PathBuf, Dep)> {
-        vec![
-            (self.spirv_headers_path.clone(), Dep::SpirvHeaders),
-            (self.llvm_project_path.join("clang"), Dep::ClangHeaders),
-            (PathBuf::from("third_party/llvm"), Dep::LibclcBins),
-        ]
-    }
-    fn get_deps(&self, dep: Dep) -> Vec<PathBuf> {
-        let iter = self.gen_deps.iter();
-        match dep {
-            Dep::ClangHeaders => iter
-                .filter_map(|dep| {
-                    if let Ok(strip) = dep.strip_prefix(&self.llvm_project_path) {
-                        return Some(PathBuf::from(strip));
-                    }
-                    None
-                })
-                .collect(),
-            Dep::LibclcBins => iter
-                .filter_map(|dep| {
-                    if file_name(dep) == "clspv--.bc" || file_name(dep) == "clspv64--.bc" {
-                        return Some(strip_prefix(dep, "third_party/llvm"));
-                    }
-                    None
-                })
-                .collect(),
-            Dep::SpirvHeaders => iter
-                .filter_map(|dep| {
-                    if let Ok(strip) = dep.strip_prefix(&self.spirv_headers_path) {
-                        return Some(PathBuf::from(strip));
-                    }
-                    None
-                })
-                .collect(),
-            _ => Vec::new(),
+    fn get_deps(&self, dep: Dep) -> Vec<NinjaTargetToGen> {
+        match self.gen_deps.get(&dep) {
+            Some(gen_deps) => gen_deps.iter().map(|lib| target!(lib)).collect(),
+            None => Vec::new(),
         }
     }
 
@@ -131,15 +131,29 @@ impl Project for Clspv {
         Ok(module.add_prop("vendor_available", SoongProp::Bool(true)))
     }
 
-    fn map_cmd_output(&self, output: &Path) -> PathBuf {
+    fn map_cmd_input(&self, input: &Path) -> Option<String> {
+        for (prefix, dep) in [
+            (&self.spirv_headers_path, Dep::SpirvHeaders),
+            (&self.llvm_project_path.join("clang"), Dep::ClangHeaders),
+        ] {
+            if input.starts_with(&prefix) {
+                return Some(dep.get_id(&input, prefix, &self.build_path));
+            }
+        }
+        if let Ok(prefix) = input.strip_prefix(PathBuf::from("/libclc")) {
+            return Some(path_to_id(PathBuf::from("libclc").join(prefix)));
+        }
+        None
+    }
+    fn map_cmd_output(&self, output: &Path) -> Option<String> {
         let mut prefix = output;
         while let Some(parent) = prefix.parent() {
             prefix = parent;
             if file_name(prefix) == "include" {
-                return strip_prefix(output, prefix);
+                return Some(path_to_string(strip_prefix(output, prefix)));
             }
         }
-        PathBuf::from(output)
+        Some(path_to_string(output))
     }
 
     fn filter_cflag(&self, _cflag: &str) -> bool {

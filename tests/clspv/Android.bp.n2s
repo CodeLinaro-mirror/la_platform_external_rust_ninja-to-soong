@@ -5,7 +5,7 @@
 // *** DO NOT MODIFY MANUALLY ***
 // ******************************
 //
-// https://github.com/rjodinchr/ninja-to-soong
+// https://github.com/google/ninja-to-soong
 //
 // CI version, no wildcard generated
 //
@@ -42,6 +42,7 @@ cc_library_static {
         "lib/DeclarePushConstantsPass.cpp",
         "lib/DefineOpenCLWorkItemBuiltinsPass.cpp",
         "lib/DescriptorCounter.cpp",
+        "lib/DestructurizeGEPPass.cpp",
         "lib/DirectResourceAccessPass.cpp",
         "lib/FeatureMacro.cpp",
         "lib/FixupBuiltinsPass.cpp",
@@ -91,6 +92,7 @@ cc_library_static {
         "lib/SplatArgPass.cpp",
         "lib/SplatSelectCondition.cpp",
         "lib/StripFreezePass.cpp",
+        "lib/StructurizeGEPPass.cpp",
         "lib/ThreeElementVectorLoweringPass.cpp",
         "lib/Types.cpp",
         "lib/UBOTypeTransformPass.cpp",
@@ -125,7 +127,7 @@ cc_library_static {
 
 cc_genrule {
     name: "clspv_include_clspv_spirv_reflection_hpp",
-    cmd: "$(location) --input-file=$(location :SpirvHeaders_include_spirv_unified1_extinst_nonsemantic_clspvreflection_grammar_json) --output-file=$(location clspv/spirv_reflection.hpp) --namespace=reflection",
+    cmd: "python3 $(location) --input-file=$(location :SpirvHeaders_include_spirv_unified1_extinst_nonsemantic_clspvreflection_grammar_json) --output-file=$(location clspv/spirv_reflection.hpp) --namespace=reflection",
     srcs: [":SpirvHeaders_include_spirv_unified1_extinst_nonsemantic_clspvreflection_grammar_json"],
     out: ["clspv/spirv_reflection.hpp"],
     tool_files: ["cmake/spirv_ext_inst.py"],
@@ -134,7 +136,7 @@ cc_genrule {
 
 cc_genrule {
     name: "clspv_include_clspv_spirv_glsl_hpp",
-    cmd: "$(location) --input-file=$(location :SpirvHeaders_include_spirv_unified1_extinst_glsl_std_450_grammar_json) --output-file=$(location clspv/spirv_glsl.hpp) --namespace=glsl",
+    cmd: "python3 $(location) --input-file=$(location :SpirvHeaders_include_spirv_unified1_extinst_glsl_std_450_grammar_json) --output-file=$(location clspv/spirv_glsl.hpp) --namespace=glsl",
     srcs: [":SpirvHeaders_include_spirv_unified1_extinst_glsl_std_450_grammar_json"],
     out: ["clspv/spirv_glsl.hpp"],
     tool_files: ["cmake/spirv_ext_inst.py"],
@@ -143,7 +145,7 @@ cc_genrule {
 
 cc_genrule {
     name: "clspv_include_clspv_spirv_c_strings_hpp",
-    cmd: "$(location) --input-file=$(location :SpirvHeaders_include_spirv_unified1_spirv_hpp) --output-file=$(location clspv/spirv_c_strings.hpp) --namespace=spv",
+    cmd: "python3 $(location) --input-file=$(location :SpirvHeaders_include_spirv_unified1_spirv_hpp) --output-file=$(location clspv/spirv_c_strings.hpp) --namespace=spv",
     srcs: [":SpirvHeaders_include_spirv_unified1_spirv_hpp"],
     out: ["clspv/spirv_c_strings.hpp"],
     tool_files: ["cmake/spirv_c_strings.py"],
@@ -152,8 +154,8 @@ cc_genrule {
 
 cc_genrule {
     name: "clspv_include_clspv_clspv_builtin_library_h",
-    cmd: "$(location) --input-header-file=$(location :LibclcBins_tools_libclc_clspv--_bc) --output-file=$(location clspv/clspv_builtin_library.h) --header-var=clspv_builtin_library_data --header-size=clspv_builtin_library_size",
-    srcs: [":LibclcBins_tools_libclc_clspv--_bc"],
+    cmd: "python3 $(location) --input-header-file=$(location :libclc_spir--_libclc_bc) --output-file=$(location clspv/clspv_builtin_library.h) --header-var=clspv_builtin_library_data --header-size=clspv_builtin_library_size",
+    srcs: [":libclc_spir--_libclc_bc"],
     out: ["clspv/clspv_builtin_library.h"],
     tool_files: ["cmake/bake_file.py"],
     vendor_available: true,
@@ -161,7 +163,7 @@ cc_genrule {
 
 cc_genrule {
     name: "clspv_cmake_clspv-builtins_h",
-    cmd: "$(location) --output-file=$(location cmake/clspv-builtins.h)",
+    cmd: "python3 $(location) --output-file=$(location cmake/clspv-builtins.h)",
     out: ["cmake/clspv-builtins.h"],
     tool_files: ["cmake/define_clspv_builtins.py"],
     vendor_available: true,
@@ -169,7 +171,7 @@ cc_genrule {
 
 cc_genrule {
     name: "clspv_include_clspv_opencl_builtins_header_h",
-    cmd: "$(location) --input-header-file=$(location :clspv_cmake_clspv-builtins_h) --input-base-file=$(location :ClangHeaders_lib_Headers_opencl-c-base_h) --output-file=$(location clspv/opencl_builtins_header.h) --header-var=clspv_builtins_header_data --header-size-var=clspv_builtins_header_size --base-var=opencl_base_builtins_header_data --base-size-var=opencl_base_builtins_header_size",
+    cmd: "python3 $(location) --input-header-file=$(location :clspv_cmake_clspv-builtins_h) --input-base-file=$(location :ClangHeaders_lib_Headers_opencl-c-base_h) --output-file=$(location clspv/opencl_builtins_header.h) --header-var=clspv_builtins_header_data --header-size-var=clspv_builtins_header_size --base-var=opencl_base_builtins_header_data --base-size-var=opencl_base_builtins_header_size",
     srcs: [
         ":ClangHeaders_lib_Headers_opencl-c-base_h",
         ":clspv_cmake_clspv-builtins_h",
@@ -181,8 +183,8 @@ cc_genrule {
 
 cc_genrule {
     name: "clspv_include_clspv_clspv64_builtin_library_h",
-    cmd: "$(location) --input-header-file=$(location :LibclcBins_tools_libclc_clspv64--_bc) --output-file=$(location clspv/clspv64_builtin_library.h) --header-var=clspv64_builtin_library_data --header-size=clspv64_builtin_library_size",
-    srcs: [":LibclcBins_tools_libclc_clspv64--_bc"],
+    cmd: "python3 $(location) --input-header-file=$(location :libclc_spir64--_libclc_bc) --output-file=$(location clspv/clspv64_builtin_library.h) --header-var=clspv64_builtin_library_data --header-size=clspv64_builtin_library_size",
+    srcs: [":libclc_spir64--_libclc_bc"],
     out: ["clspv/clspv64_builtin_library.h"],
     tool_files: ["cmake/bake_file.py"],
     vendor_available: true,

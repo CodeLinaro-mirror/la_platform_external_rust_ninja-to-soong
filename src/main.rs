@@ -34,9 +34,11 @@ fn generate_project(
 
         print_debug!("Writing soong file...");
         let file_path = if !ctx.copy_to_aosp {
-            project.get_test_path(ctx)?.join("Android.bp.n2s")
+            let test_path = ctx.get_test_path(project.as_ref());
+            create_dir(&test_path)?;
+            test_path.join("Android.bp.n2s")
         } else {
-            project.get_android_path(ctx)?.join("Android.bp")
+            ctx.get_android_path(project.as_ref())?.join("Android.bp")
         };
         let Ok(current_package) = read_file(&file_path) else {
             write_file(&file_path, &package)?;
@@ -64,7 +66,10 @@ fn get_library(ctx: &Context) -> Result<Library, String> {
     if !path.exists() {
         return error!("external project path ({path:#?} does not exist");
     }
-    let library_path = path_to_string(ctx.temp_path.join("external_project.so"));
+    let library_path = path_to_string(
+        ctx.get_temp_path(Path::new(""))?
+            .join("external_project.so"),
+    );
     execute_cmd!(
         "rustc",
         [
@@ -117,9 +122,9 @@ fn generate_projects(mut projects_map: ProjectsMap, ctx: &Context) -> Result<(),
             }
             ProjectId::UnitTest => {
                 let mut project = projects_map.remove(&project_id)?;
-                for dir in ls_dir(&ctx.test_path.join("unittests")) {
+                for dir in ls_dir(&ctx.get_test_path(project.as_ref()))? {
                     let mut test_ctx = ctx.clone();
-                    test_ctx.test_path = dir;
+                    test_ctx.unittest_path = Some(dir);
                     test_ctx.wildcardize_paths = true;
                     generate_project(&mut project, true, &projects_map, &test_ctx)?;
                 }

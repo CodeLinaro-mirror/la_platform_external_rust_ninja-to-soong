@@ -13,46 +13,36 @@ impl Project for LlvmProject {
     fn get_name(&self) -> &'static str {
         "llvm-project"
     }
-    fn get_android_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx
-            .get_android_path()?
-            .join("external/opencl")
-            .join(self.get_name()))
-    }
-    fn get_test_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx.test_path.join(self.get_name()))
+    fn get_android_path(&self) -> Result<PathBuf, String> {
+        Ok(Path::new("external/opencl").join(self.get_name()))
     }
     fn generate_package(
         &mut self,
         ctx: &Context,
         projects_map: &ProjectsMap,
     ) -> Result<String, String> {
-        let src_path = self.get_android_path(ctx)?;
-        let build_path = ctx.temp_path.join(self.get_name());
-        let ndk_path = get_ndk_path(&ctx.temp_path, ctx)?;
+        let src_path = ctx.get_android_path(self)?;
+        let build_path = ctx.get_temp_path(Path::new(self.get_name()))?;
+        let ndk_path = get_ndk_path(ctx)?;
 
-        if !ctx.skip_gen_ninja {
-            execute_cmd!(
-                "bash",
-                [
-                    &path_to_string(self.get_test_path(ctx)?.join("gen-ninja.sh")),
-                    &path_to_string(src_path.join("llvm")),
-                    &path_to_string(&build_path),
-                    &path_to_string(&ndk_path),
-                ]
-            )?;
-        }
+        common::gen_ninja(
+            &src_path.join("llvm"),
+            &build_path,
+            vec![path_to_string(&ndk_path)],
+            ctx,
+            self,
+        )?;
 
         const CMAKE_GENERATED: &str = "cmake_generated";
         let cmake_generated_path = Path::new(CMAKE_GENERATED);
         let mut package = SoongPackage::new(
-            &["//external/clspv", "//external/clvk"],
+            &[],
             "llvm-project_license",
             &["SPDX-license-identifier-Apache-2.0"],
             &["LICENSE.TXT"],
         )
         .generate(
-            NinjaTargetsToGenMap::from_dep(Dep::LlvmProjectTargets.get(projects_map)?),
+            NinjaTargetsToGenMap::from(&Dep::LlvmProjectTargets.get_ninja_targets(projects_map)?),
             parse_build_ninja::<CmakeNinjaTarget>(&build_path)?,
             &src_path,
             &ndk_path,
@@ -61,6 +51,8 @@ impl Project for LlvmProject {
             self,
             ctx,
         )?
+        .add_visibilities(Dep::ClangHeaders.get_visibilities(projects_map)?)
+        .add_visibilities(Dep::LlvmProjectTargets.get_visibilities(projects_map)?)
         .add_module(SoongModule::new_cc_library_headers(
             CcLibraryHeaders::Llvm,
             vec![
@@ -90,23 +82,19 @@ impl Project for LlvmProject {
                     SoongProp::VecStr(vec![String::from(RAW_DEFAULTS)]),
                 ),
         );
+
         for clang_header in Dep::ClangHeaders.get(projects_map)? {
             package = package.add_module(SoongModule::new_filegroup(
                 Dep::ClangHeaders.get_id(&clang_header, Path::new("clang"), &build_path),
                 vec![path_to_string(clang_header)],
             ));
         }
-        let libclc_binaries = Dep::LibclcBins.get(projects_map)?;
-        for binary in &libclc_binaries {
-            let file_path = cmake_generated_path.join(binary);
-            package = package.add_module(SoongModule::new_filegroup(
-                Dep::LibclcBins.get_id(&file_path, cmake_generated_path, &build_path),
-                vec![path_to_string(file_path)],
-            ));
-        }
 
-        let mut gen_deps = package.get_gen_deps();
-        gen_deps.extend(libclc_binaries);
+        let mut gen_deps = package.get_dep_gen_assets();
+        gen_deps.extend([
+            PathBuf::from("include/llvm/Support/VCSRevision.h"),
+            PathBuf::from("tools/clang/lib/Basic/VCSVersion.inc"),
+        ]);
         common::ninja_build(&build_path, &gen_deps, ctx)?;
         gen_deps.extend(
             [
@@ -119,15 +107,30 @@ impl Project for LlvmProject {
                 "include/llvm/Config/Disassemblers.def",
                 "include/llvm/Config/TargetMCAs.def",
                 "include/llvm/Support/Extension.def",
-                "include/llvm/Support/VCSRevision.h",
-                "tools/clang/lib/Basic/VCSVersion.inc",
                 "tools/clang/include/clang/Basic/Version.inc",
                 "tools/clang/include/clang/Config/config.h",
+                "tools/clang/tools/driver/clang-driver.cpp",
+                "tools/llvm-ar/llvm-ar-driver.cpp",
             ]
             .map(|dep| PathBuf::from(dep)),
         );
-        package.filter_local_include_dirs(CMAKE_GENERATED, &gen_deps)?;
+        package.filter_gen_deps(CMAKE_GENERATED, &gen_deps)?;
         common::copy_gen_deps(gen_deps, CMAKE_GENERATED, &build_path, ctx, self)?;
+        if ctx.copy_to_aosp {
+            let llvm_config_h_path = ctx
+                .get_android_path(self)?
+                .join(CMAKE_GENERATED)
+                .join("include/llvm/Config/config.h");
+            write_file(
+                &llvm_config_h_path,
+                &read_file(&llvm_config_h_path)?
+                    .replace("#define HAVE_MALLINFO2 1", "//#define HAVE_MALLINFO2 1")
+                    .replace(
+                        "#define HAVE_DECL_ARC4RANDOM 1",
+                        "//#define HAVE_DECL_ARC4RANDOM 1",
+                    ),
+            )?;
+        }
 
         package
             .add_raw_suffix(&format!(
@@ -136,6 +139,7 @@ cc_defaults {{
     name: "{RAW_DEFAULTS}",
     optimize_for_size: true,
     vendor_available: true,
+    host_supported: true,
     cflags: [
         "-Wno-error",
         "-Wno-unreachable-code-loop-increment",
@@ -146,24 +150,21 @@ cc_defaults {{
             .print(ctx)
     }
 
-    fn extend_module(&self, target: &Path, module: SoongModule) -> Result<SoongModule, String> {
-        let (cflags, libs) = if target.ends_with("libLLVMSupport.a") {
-            (
-                vec![
-                    "-DBLAKE3_NO_AVX512",
-                    "-DBLAKE3_NO_AVX2",
-                    "-DBLAKE3_NO_SSE41",
-                    "-DBLAKE3_NO_SSE2",
-                ],
-                vec!["libz"],
-            )
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        module
-            .add_prop("defaults", SoongProp::VecStr(vec![String::from(DEFAULTS)]))
-            .extend_prop("cflags", cflags)?
-            .extend_prop("shared_libs", libs)
+    fn extend_module(&self, target: &Path, mut module: SoongModule) -> Result<SoongModule, String> {
+        if target.ends_with("libLLVMSupport.a") {
+            module = module
+                .extend_prop(
+                    "cflags",
+                    vec![
+                        "-DBLAKE3_NO_AVX512",
+                        "-DBLAKE3_NO_AVX2",
+                        "-DBLAKE3_NO_SSE41",
+                        "-DBLAKE3_NO_SSE2",
+                    ],
+                )?
+                .extend_prop("shared_libs", vec!["libz"])?
+        }
+        Ok(module.add_prop("defaults", SoongProp::VecStr(vec![String::from(DEFAULTS)])))
     }
 
     fn filter_cflag(&self, _cflag: &str) -> bool {
@@ -175,7 +176,11 @@ cc_defaults {{
     fn filter_gen_header(&self, _header: &Path) -> bool {
         false
     }
+    fn filter_link_flag(&self, _flag: &str) -> bool {
+        false
+    }
     fn filter_target(&self, input: &Path) -> bool {
-        input.starts_with("lib")
+        (input.starts_with("lib") || input.starts_with("bin"))
+            && !file_name(input).ends_with(".inc")
     }
 }

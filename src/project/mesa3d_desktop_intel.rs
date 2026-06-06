@@ -6,65 +6,79 @@ use super::*;
 #[derive(Default)]
 pub struct Mesa3DDesktopIntel {
     src_path: PathBuf,
+    assets_to_filter: Vec<PathBuf>,
 }
 
-const DEFAULTS: &str = "mesa3d-desktop-intel-defaults";
-const RAW_DEFAULTS: &str = "mesa3d-desktop-intel-raw-defaults";
+const DEFAULTS: &str = "desktop-mesa3d-intel-defaults";
+const RAW_DEFAULTS: &str = "desktop-mesa3d-intel-raw-defaults";
 
-impl Project for Mesa3DDesktopIntel {
+impl Mesa3DDesktopIntel {
+    fn get_intel_tools_targets(&self, build_path: &Path) -> Result<Vec<NinjaTargetToGen>, String> {
+        Ok(ls_dir(&build_path.join("src/intel/tools"))?
+            .into_iter()
+            .filter_map(|entry| {
+                let name = file_stem(&entry);
+                if name.starts_with("lib") {
+                    return None;
+                }
+                Some(target!(
+                    format!("src/intel/tools/{name}"),
+                    format!("desktop_mesa3d_intel_tools_{name}"),
+                    name
+                ))
+            })
+            .collect::<Vec<_>>())
+    }
+}
+
+impl mesa3d_desktop::Mesa3dProject for Mesa3DDesktopIntel {
     fn get_name(&self) -> &'static str {
-        "mesa3d/desktop-intel"
+        "desktop/mesa3d/intel"
     }
-    fn get_android_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx
-            .get_android_path()?
-            .join("vendor/google/graphics")
-            .join(self.get_name()))
+
+    fn get_subprojects_path(&self) -> String {
+        path_to_string(&self.src_path.join("subprojects"))
     }
-    fn get_test_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx.test_path.join(self.get_name()))
+
+    fn asset_filter(&self, asset: &Path) -> bool {
+        !self.assets_to_filter.contains(&PathBuf::from(asset))
+            && !path_to_string(asset).contains("expat")
     }
-    fn generate_package(
+
+    fn create_package(
         &mut self,
         ctx: &Context,
-        _projects_map: &ProjectsMap,
-    ) -> Result<String, String> {
-        self.src_path = self.get_android_path(ctx)?;
-        let ndk_path = get_ndk_path(&ctx.temp_path, ctx)?;
-        let build_path = ctx.temp_path.join(self.get_name());
+        src_path: &Path,
+        build_path: &Path,
+        ndk_path: &Path,
+        meson_generated: &str,
+        targets_map: NinjaTargetsMap<MesonNinjaTarget>,
+    ) -> Result<SoongPackage, String> {
+        self.src_path = PathBuf::from(src_path);
 
-        let mesa_clc_path = if !ctx.skip_build {
-            let mesa_clc_build_path = ctx.temp_path.join("mesa_clc");
-            execute_cmd!(
-                "bash",
-                [
-                    &path_to_string(self.get_test_path(ctx)?.join("build_mesa_clc.sh")),
-                    &path_to_string(&self.src_path),
-                    &path_to_string(&mesa_clc_build_path)
-                ]
-            )?;
-            mesa_clc_build_path.join("bin")
-        } else {
-            self.get_test_path(ctx)?
-        };
-
-        if !ctx.skip_gen_ninja {
-            execute_cmd!(
-                "bash",
-                [
-                    &path_to_string(self.get_test_path(ctx)?.join("gen-ninja.sh")),
-                    &path_to_string(&self.src_path),
-                    &path_to_string(&build_path),
-                    &path_to_string(mesa_clc_path),
-                    &path_to_string(&ndk_path)
-                ]
-            )?;
-        }
-
-        const MESON_GENERATED: &str = "meson_generated";
-        let mut package = SoongPackage::new(
+        let mut targets = vec![
+            target!(
+                "src/intel/vulkan/libvulkan_intel.so",
+                "desktop_mesa3d_intel_libvulkan_intel",
+                "vulkan.intel"
+            ),
+            target!(
+                "src/tool/pps/pps-producer",
+                "desktop_mesa3d_intel_pps-producer",
+                "pps-producer"
+            ),
+            target!(
+                "src/tool/pps/libgpudataproducer.so",
+                "desktop_mesa3d_intel_libgpudataproducer",
+                "libgpudataproducer"
+            ),
+        ];
+        targets.extend(self.get_intel_tools_targets(build_path)?);
+        let targets_to_gen = NinjaTargetsToGenMap::from(&targets);
+        self.assets_to_filter = Self::extract_assets_to_filter(&targets_to_gen, &targets_map)?;
+        SoongPackage::new(
             &["//visibility:public"],
-            "mesa3d_desktop_intel_licenses",
+            "desktop_mesa3d_intel_licenses",
             &[
                 "SPDX-license-identifier-MIT",
                 "SPDX-license-identifier-Apache-2.0",
@@ -78,137 +92,72 @@ impl Project for Mesa3DDesktopIntel {
                 "licenses/GPL-2.0-only",
             ],
         )
-        .generate(
-            NinjaTargetsToGenMap::from(&[
-                target!(
-                    "src/mapi/shared-glapi/libglapi.so.0.0.0",
-                    "mesa3d_desktop-intel_libglapi",
-                    "libglapi"
-                ),
-                target!(
-                    "src/gallium/targets/dri/libgallium_dri.so",
-                    "mesa3d_desktop-intel_libgallium_dri",
-                    "libgallium_dri"
-                ),
-                target!(
-                    "src/egl/libEGL_mesa.so.1.0.0",
-                    "mesa3d_desktop-intel_libEGL_mesa",
-                    "libEGL_mesa"
-                ),
-                target!(
-                    "src/mapi/es2api/libGLESv2_mesa.so.2.0.0",
-                    "mesa3d_desktop-intel_libGLESv2_mesa",
-                    "libGLESv2_mesa"
-                ),
-                target!(
-                    "src/mapi/es1api/libGLESv1_CM_mesa.so.1.1.0",
-                    "mesa3d_desktop-intel_libGLESv1_CM_mesa",
-                    "libGLESv1_CM_mesa"
-                ),
-                target!(
-                    "src/intel/vulkan/libvulkan_intel.so",
-                    "mesa3d_desktop-intel_libvulkan_intel",
-                    "vulkan.intel"
-                ),
-                target!(
-                    "src/tool/pps/pps-producer",
-                    "mesa3d_desktop-intel_pps-producer",
-                    "pps-producer"
-                ),
-                target!(
-                    "src/tool/pps/libgpudataproducer.so",
-                    "mesa3d_desktop-intel_libgpudataproducer",
-                    "libgpudataproducer"
-                ),
-            ]),
-            parse_build_ninja::<MesonNinjaTarget>(&build_path)?,
+        .generate_from_map(
+            targets_to_gen,
+            targets_map,
             &self.src_path,
             &ndk_path,
             &build_path,
-            Some(MESON_GENERATED),
+            Some(meson_generated),
             self,
             ctx,
-        )?;
+        )
+    }
 
-        let gen_deps = package
-            .get_gen_deps()
-            .into_iter()
-            .filter(|include| !include.starts_with("subprojects"))
-            .collect();
-
-        common::ninja_build(&build_path, &gen_deps, ctx)?;
-
-        package.filter_local_include_dirs(MESON_GENERATED, &gen_deps)?;
-        common::clean_gen_deps(&gen_deps, &build_path, ctx)?;
-        common::copy_gen_deps(gen_deps, MESON_GENERATED, &build_path, ctx, self)?;
-
-        let default_module = SoongModule::new("cc_defaults")
+    fn get_default_module(&self, package: &SoongPackage) -> Result<SoongModule, String> {
+        Ok(SoongModule::new("cc_defaults")
             .add_prop("name", SoongProp::Str(String::from(DEFAULTS)))
-            .add_props(package.get_props("mesa3d_desktop-intel_pps-producer", vec!["cflags"])?)
+            .add_props(package.get_props("desktop_mesa3d_intel_pps-producer", vec!["cflags"])?)
             .add_prop(
                 "defaults",
                 SoongProp::VecStr(vec![String::from(RAW_DEFAULTS)]),
-            );
+            ))
+    }
 
-        package
-            .add_module(default_module)
-            .add_raw_suffix(&format!(
-                r#"
+    fn get_raw_suffix(&self, common_raw_prop: &'static str) -> String {
+        format!(
+            r#"
 cc_defaults {{
     name: "{RAW_DEFAULTS}",
+    cflags: ["-Wno-error"],
     soc_specific: true,
-    static_libs: ["libperfetto_client_experimental"],
+    static_libs: [
+        "libperfetto_client_experimental",
+    ],
     header_libs: [
         "libcutils_headers",
         "libhardware_headers",
         "liblog_headers",
         "libdrm_headers",
     ],
+{common_raw_prop}
 }}
 "#,
-            ))
-            .add_raw_prefix(
-                r#"
-soong_namespace {
-}
-"#,
-            )
-            .print(ctx)
+        )
     }
 
     fn extend_module(&self, target: &Path, mut module: SoongModule) -> Result<SoongModule, String> {
-        let relative_install = |module: SoongModule| -> SoongModule {
-            for lib in [
-                "libGLESv1_CM_mesa.so.1.1.0",
-                "libGLESv2_mesa.so.2.0.0",
-                "libEGL_mesa.so.1.0.0",
-            ] {
-                if target.ends_with(lib) {
-                    return module
-                        .add_prop("relative_install_path", SoongProp::Str(String::from("egl")));
-                }
-            }
-            if target.ends_with("libvulkan_intel.so") {
-                return module
-                    .add_prop("relative_install_path", SoongProp::Str(String::from("hw")));
-            }
-            module
-        };
-        module = relative_install(module);
-
         if target.ends_with("libvulkan_intel.so") {
-            module = module.add_prop("afdo", SoongProp::Bool(true))
+            module = module
+                .add_prop("relative_install_path", SoongProp::Str(String::from("hw")))
+                .add_prop("afdo", SoongProp::Bool(true));
         }
 
-        let mut cflags = vec!["-Wno-non-virtual-dtor", "-Wno-error"];
-        if target.ends_with("libvulkan_lite_runtime.a") {
-            cflags.push("-Wno-unreachable-code-loop-increment");
+        if target.ends_with("libintel_decoder.a") {
+            module = module
+                .extend_prop("static_libs", vec!["libexpat"])?
+                .extend_prop("shared_libs", vec!["libz"])?;
         }
+
         if target.ends_with("libmesa_util.a") {
             module = module.extend_prop("shared_libs", vec!["libz"])?;
         }
-        if !["libintel_decoder_brw.a", "libintel_decoder_elk.a"]
-            .contains(&file_name(target).as_str())
+        module = if ![
+            "libintel_decoder_brw.a",
+            "libintel_decoder_elk.a",
+            "libintel_decoder_stub_brw.a",
+        ]
+        .contains(&file_name(target).as_str())
         {
             module.add_prop("defaults", SoongProp::VecStr(vec![String::from(DEFAULTS)]))
         } else {
@@ -216,37 +165,7 @@ soong_namespace {
                 "defaults",
                 SoongProp::VecStr(vec![String::from(RAW_DEFAULTS)]),
             )
-        }
-        .extend_prop("cflags", cflags)
-    }
-
-    fn map_lib(&self, library: &Path) -> Option<PathBuf> {
-        if library.starts_with("src/android_stub")
-            || (!library.starts_with("src") && !library.starts_with("subprojects/perfetto"))
-        {
-            Some(PathBuf::from(file_stem(library)))
-        } else {
-            None
-        }
-    }
-
-    fn filter_cflag(&self, cflag: &str) -> bool {
-        cflag == "-mclflushopt"
-    }
-    fn filter_include(&self, include: &Path) -> bool {
-        !path_to_string(include).contains(&path_to_string(&self.src_path.join("subprojects")))
-    }
-    fn filter_link_flag(&self, flag: &str) -> bool {
-        flag == "-Wl,--build-id=sha1"
-    }
-    fn filter_gen_header(&self, _header: &Path) -> bool {
-        false
-    }
-    fn filter_target(&self, target: &Path) -> bool {
-        let file_name = file_name(target);
-        !file_name.ends_with(".o")
-            && !file_name.ends_with(".def")
-            && !file_name.contains("libdrm")
-            && !target.starts_with("src/android_stub")
+        };
+        Ok(module)
     }
 }

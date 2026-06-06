@@ -10,16 +10,16 @@ pub use std::path::{Path, PathBuf};
 
 use super::*;
 
-pub fn get_ndk_path(temp_path: &Path, ctx: &Context) -> Result<PathBuf, String> {
+pub fn get_ndk_path(ctx: &Context) -> Result<PathBuf, String> {
     let android_ndk = if let Ok(android_ndk) = env::var("N2S_NDK") {
         android_ndk
     } else {
-        String::from("android-ndk-r27d")
+        String::from("android-ndk-r29")
     };
     let ndk_path = if let Ok(ndk_path) = env::var("N2S_NDK_PATH") {
         PathBuf::from(ndk_path)
     } else {
-        PathBuf::from(temp_path)
+        ctx.get_temp_path(Path::new(""))?
     };
     let android_ndk_path = ndk_path.join(&android_ndk);
     if android_ndk_path.exists() || ctx.skip_gen_ninja {
@@ -68,8 +68,12 @@ pub fn path_to_id(path: PathBuf) -> String {
 }
 
 pub fn file_stem(path: &Path) -> String {
-    let file_name = file_name(path);
-    String::from(file_name.split_once(".").unwrap_or((&file_name, "")).0)
+    String::from(
+        path.file_stem()
+            .unwrap_or_default()
+            .to_str()
+            .unwrap_or_default(),
+    )
 }
 
 pub fn file_name(path: &Path) -> String {
@@ -108,7 +112,9 @@ pub fn wildcardize_paths(paths: Vec<String>, src_path: &Path) -> Vec<String> {
         .collect::<Vec<_>>();
     'outer: while let Some(path) = paths.pop() {
         let wildcard = wildcardize_path(&path);
-        let files = ls_regex(&wildcard);
+        let Ok(files) = ls_regex(&wildcard) else {
+            continue;
+        };
         if files.len() <= 1 {
             wildcardized_paths.push(path_to_string(&path));
             continue;

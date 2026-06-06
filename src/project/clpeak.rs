@@ -12,35 +12,26 @@ impl Project for Clpeak {
     fn get_name(&self) -> &'static str {
         "clpeak"
     }
-    fn get_android_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx
-            .get_android_path()?
-            .join("external")
-            .join(self.get_name()))
-    }
-    fn get_test_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx.test_path.join(self.get_name()))
+    fn get_android_path(&self) -> Result<PathBuf, String> {
+        Ok(Path::new("external").join(self.get_name()))
     }
     fn generate_package(
         &mut self,
         ctx: &Context,
         _projects_map: &ProjectsMap,
     ) -> Result<String, String> {
-        self.src_path = self.get_android_path(ctx)?;
-        let build_path = ctx.temp_path.join(self.get_name());
-        let ndk_path = get_ndk_path(&ctx.temp_path, ctx)?;
+        self.src_path = ctx.get_android_path(self)?;
+        let build_path = ctx.get_temp_path(Path::new(self.get_name()))?;
+        let ndk_path = get_ndk_path(ctx)?;
 
-        if !ctx.skip_gen_ninja {
-            execute_cmd!(
-                "bash",
-                [
-                    &path_to_string(self.get_test_path(ctx)?.join("gen-ninja.sh")),
-                    &path_to_string(&self.src_path),
-                    &path_to_string(&build_path),
-                    &path_to_string(&ndk_path),
-                ]
-            )?;
-        }
+        common::gen_ninja(
+            &self.src_path,
+            &build_path,
+            vec![path_to_string(&ndk_path)],
+            ctx,
+            self,
+        )?;
+
         SoongPackage::new(
             &["//visibility:public"],
             "clpeak_license",
@@ -68,9 +59,12 @@ impl Project for Clpeak {
             .extend_prop("cflags", vec!["-fexceptions"])
     }
 
-    fn map_lib(&self, lib: &Path) -> Option<PathBuf> {
+    fn map_lib(&self, lib: &Path, kind: LibraryKind) -> Option<(PathBuf, LibraryKind)> {
         if lib.ends_with("libOpenCL") {
-            return Some(PathBuf::from("//external/OpenCL-ICD-Loader:libOpenCL"));
+            return Some((
+                PathBuf::from("//external/OpenCL-ICD-Loader:libOpenCL"),
+                kind,
+            ));
         }
         None
     }

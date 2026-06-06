@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use crate::context::*;
 use crate::ninja_parser::*;
+use crate::ninja_target::common::*;
 use crate::ninja_target::*;
 use crate::soong_module::*;
 use crate::soong_package::*;
@@ -12,19 +13,26 @@ use crate::soong_package_merger::*;
 use crate::utils::*;
 
 pub mod common;
+pub mod mesa3d_desktop;
 
 define_ProjectId!(
     (Angle, angle),
     (Clpeak, clpeak),
     (Clvk, clvk),
     (Clspv, clspv),
+    (Fwupd, fwupd),
+    (LibCLC, libclc),
     (LlvmProject, llvm_project),
+    (MediaDriver, media_driver),
     (Mesa3DDesktopIntel, mesa3d_desktop_intel),
     (Mesa3DDesktopPanVK, mesa3d_desktop_panvk),
     (OpenclCts, opencl_cts),
+    (OpenclHeaders, opencl_headers),
+    (OpenclIcdLoader, opencl_icd_loader),
     (SpirvHeaders, spirv_headers),
     (SpirvTools, spirv_tools),
-    (UnitTest, unittest)
+    (UnitTest, unittest),
+    (Vkoverhead, vkoverhead)
 );
 impl ProjectId {
     pub fn get_deps(&self) -> Vec<ProjectId> {
@@ -38,17 +46,20 @@ impl ProjectId {
         Vec::from_iter(projects)
     }
     pub fn get_android_path(self, map: &ProjectsMap, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(map.get(self)?.get_android_path(ctx)?)
+        ctx.get_android_path(map.get(self)?.as_ref())
+    }
+    pub fn get_visibility(self, map: &ProjectsMap) -> Result<String, String> {
+        Ok(String::from("//") + &path_to_string(map.get(self)?.as_ref().get_android_path()?))
     }
 }
 
 define_Dep!(
     (ClangHeaders, LlvmProject, (Clspv)),
     (ClspvTargets, Clspv, (Clvk)),
-    (LibclcBins, LlvmProject, (Clspv)),
-    (LlvmProjectTargets, LlvmProject, (Clvk)),
-    (SpirvHeaders, SpirvHeaders, (Clspv, SpirvTools)),
-    (SpirvToolsTargets, SpirvTools, (Clvk))
+    (LibclcBins, LibCLC, (Clspv)),
+    (LlvmProjectTargets, LlvmProject, (Clvk, LibCLC)),
+    (SpirvHeaders, SpirvHeaders, (Clspv, SpirvTools, OpenclCts)),
+    (SpirvToolsTargets, SpirvTools, (Clvk, OpenclCts))
 );
 impl Dep {
     pub fn get_id(self, input: &Path, prefix: &Path, build_path: &Path) -> String {
@@ -57,15 +68,32 @@ impl Dep {
             canonicalize_path(prefix, build_path),
         )))
     }
-    pub fn get(self, projects_map: &ProjectsMap) -> Result<Vec<PathBuf>, String> {
+    pub fn get_ninja_targets(
+        self,
+        projects_map: &ProjectsMap,
+    ) -> Result<Vec<NinjaTargetToGen>, String> {
         let mut all_deps = Vec::new();
-        let projects = self.projects().1;
-        for project in projects {
+        for project in self.projects().1 {
             all_deps.extend(projects_map.get(project)?.get_deps(self));
         }
+        Ok(all_deps)
+    }
+    pub fn get(self, projects_map: &ProjectsMap) -> Result<Vec<PathBuf>, String> {
+        let mut all_deps = self
+            .get_ninja_targets(projects_map)?
+            .into_iter()
+            .map(|target| PathBuf::from(target.path))
+            .collect::<Vec<_>>();
         all_deps.sort_unstable();
         all_deps.dedup();
         Ok(all_deps)
+    }
+    pub fn get_visibilities(self, projects_map: &ProjectsMap) -> Result<Vec<String>, String> {
+        let mut projects = Vec::new();
+        for project in self.projects().1 {
+            projects.push(project.get_visibility(projects_map)?);
+        }
+        Ok(projects)
     }
 }
 
@@ -97,18 +125,14 @@ impl ProjectsMap {
 pub trait Project {
     // MANDATORY FUNCTIONS
     fn get_name(&self) -> &'static str;
-    fn get_android_path(&self, ctx: &Context) -> Result<PathBuf, String>;
-    fn get_test_path(&self, ctx: &Context) -> Result<PathBuf, String>;
+    fn get_android_path(&self) -> Result<PathBuf, String>;
     fn generate_package(
         &mut self,
         ctx: &Context,
         projects_map: &ProjectsMap,
     ) -> Result<String, String>;
     // DEPENDENCIES FUNCTIONS
-    fn get_deps_prefix(&self) -> Vec<(PathBuf, Dep)> {
-        Vec::new()
-    }
-    fn get_deps(&self, _dep: Dep) -> Vec<PathBuf> {
+    fn get_deps(&self, _dep: Dep) -> Vec<NinjaTargetToGen> {
         Vec::new()
     }
     // EXTEND FUNCTIONS
@@ -122,11 +146,24 @@ pub trait Project {
     ) -> Result<SoongModule, String> {
         Ok(module)
     }
-    // MAP FUNCTIONS
-    fn map_cmd_output(&self, output: &Path) -> PathBuf {
-        PathBuf::from(output)
+    fn extend_python_binary_host(
+        &self,
+        _python_binary_path: &Path,
+        module: SoongModule,
+    ) -> Result<SoongModule, String> {
+        Ok(module)
     }
-    fn map_lib(&self, _lib: &Path) -> Option<PathBuf> {
+    // MAP FUNCTIONS
+    fn map_cmd_input(&self, _input: &Path) -> Option<String> {
+        None
+    }
+    fn map_cmd_output(&self, _output: &Path) -> Option<String> {
+        None
+    }
+    fn map_lib(&self, _lib: &Path, _kind: LibraryKind) -> Option<(PathBuf, LibraryKind)> {
+        None
+    }
+    fn map_tool_module(&self, _tool_module: &Path) -> Option<PathBuf> {
         None
     }
     // FILTER FUNCTIONS
@@ -139,10 +176,10 @@ pub trait Project {
     fn filter_gen_header(&self, _header: &Path) -> bool {
         true
     }
-    fn filter_include(&self, _include: &Path) -> bool {
+    fn filter_gen_source(&self, _source: &Path) -> bool {
         true
     }
-    fn filter_input_target(&self, _input_target: &Path) -> bool {
+    fn filter_include(&self, _include: &Path) -> bool {
         true
     }
     fn filter_lib(&self, _lib: &str) -> bool {

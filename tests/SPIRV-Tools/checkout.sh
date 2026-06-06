@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright 2026 ninja-to-soong authors
+# SPDX-License-Identifier: Apache-2.0
 
 set -xe
 
@@ -6,4 +8,4 @@ set -xe
 DEST="$1"
 SCRIPT_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
-bash "${SCRIPT_DIR}/../../utils/checkout.sh" https://github.com/KhronosGroup/SPIRV-Tools a871fc43e29038d96109a64a64219eacefdf0634 "${DEST}/external/SPIRV-Tools"
+bash "${SCRIPT_DIR}/../checkout.sh" https://github.com/KhronosGroup/SPIRV-Tools fbe4f3ad913c44fe8700545f8ffe35d1382b7093 "${DEST}/external/SPIRV-Tools"

@@ -3,8 +3,15 @@
 
 use super::*;
 
+const SPIRV_AS: &str = "spirv-as";
+
 #[derive(Default)]
-pub struct OpenclCts();
+pub struct OpenclCts {
+    src_path: PathBuf,
+    build_path: PathBuf,
+    spirv_headers_path: PathBuf,
+    gen_deps: Vec<String>,
+}
 
 const DEFAULTS: &str = "OpenCL-CTS-defaults";
 const DEFAULTS_MANUAL: &str = "OpenCL-CTS-manual-defaults";
@@ -24,9 +31,9 @@ fn parse_test(line: &str) -> Option<String> {
     Some(String::from("test_conformance/") + binary)
 }
 
-fn parse_tests(src_path: &Path) -> Result<Vec<String>, String> {
+fn parse_tests(file_path: &Path) -> Result<Vec<String>, String> {
     let mut tests = Vec::new();
-    let content = read_file(&src_path.join("test_conformance/opencl_conformance_tests_full.csv"))?;
+    let content = read_file(file_path)?;
     let mut lines = content.lines();
     while let Some(line) = lines.next() {
         if line.is_empty() || line.starts_with("#") || line.starts_with("OpenCL-GL") {
@@ -46,43 +53,37 @@ impl Project for OpenclCts {
     fn get_name(&self) -> &'static str {
         "OpenCL-CTS"
     }
-    fn get_android_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx
-            .get_android_path()?
-            .join("external")
-            .join(self.get_name()))
-    }
-    fn get_test_path(&self, ctx: &Context) -> Result<PathBuf, String> {
-        Ok(ctx.test_path.join(self.get_name()))
+    fn get_android_path(&self) -> Result<PathBuf, String> {
+        Ok(Path::new("external").join(self.get_name()))
     }
     fn generate_package(
         &mut self,
         ctx: &Context,
-        _projects_map: &ProjectsMap,
+        projects_map: &ProjectsMap,
     ) -> Result<String, String> {
-        let src_path = self.get_android_path(ctx)?;
-        let build_path = ctx.temp_path.join(self.get_name());
-        let ndk_path = get_ndk_path(&ctx.temp_path, ctx)?;
+        self.src_path = ctx.get_android_path(self)?;
+        self.build_path = ctx.get_temp_path(Path::new(self.get_name()))?;
+        let ndk_path = get_ndk_path(ctx)?;
+        self.spirv_headers_path = ProjectId::SpirvHeaders.get_android_path(projects_map, ctx)?;
 
-        let spirv_tools_path = if !ctx.skip_build {
-            ctx.temp_path.clone()
-        } else {
-            self.get_test_path(ctx)?
-        };
+        common::gen_ninja(
+            &self.src_path,
+            &self.build_path,
+            vec![
+                path_to_string(&ndk_path),
+                path_to_string(&self.spirv_headers_path),
+            ],
+            ctx,
+            self,
+        )?;
 
-        if !ctx.skip_gen_ninja {
-            execute_cmd!(
-                "bash",
-                [
-                    &path_to_string(self.get_test_path(ctx)?.join("gen-ninja.sh")),
-                    &path_to_string(&src_path),
-                    &path_to_string(&build_path),
-                    &path_to_string(&ndk_path),
-                    &path_to_string(&spirv_tools_path),
-                ]
-            )?;
+        const CSV_FILENAME: &str = "opencl_conformance_tests_full.csv";
+        let csv_file_dst_path = self.build_path.join(CSV_FILENAME);
+        let csv_file_src_path = self.src_path.join("test_conformance").join(CSV_FILENAME);
+        if csv_file_src_path.exists() {
+            write_file(&csv_file_dst_path, &read_file(&csv_file_src_path)?)?;
         }
-        let tests = parse_tests(&src_path)?
+        let tests = parse_tests(&csv_file_dst_path)?
             .into_iter()
             .map(|test| {
                 (
@@ -108,18 +109,21 @@ impl Project for OpenclCts {
         )
         .generate(
             NinjaTargetsToGenMap::from(&targets),
-            parse_build_ninja::<CmakeNinjaTarget>(&build_path)?,
-            &src_path,
+            parse_build_ninja::<CmakeNinjaTarget>(&self.build_path)?,
+            &self.src_path,
             &ndk_path,
-            &build_path,
+            &self.build_path,
             None,
             self,
             ctx,
         )?;
 
-        let gen_deps = package.get_gen_deps();
+        let gen_deps = package.get_dep_gen_assets();
         let mut spirv_new_data = Vec::new();
         for dep in gen_deps {
+            if dep.ends_with("spirv.core.grammar.json") {
+                continue;
+            }
             let folder = file_name(dep.clone().parent().unwrap());
             let basename = PathBuf::from("test_conformance/spirv_new/spirv_asm");
             let (target_env, dirname) = if folder.starts_with("spv") {
@@ -146,12 +150,19 @@ impl Project for OpenclCts {
                     )
                     .add_prop("srcs", SoongProp::VecStr(vec![path_to_string(source)]))
                     .add_prop("output_extension", SoongProp::Str(file_ext(&dep)))
-                    .add_prop(
-                        "tools",
-                        SoongProp::VecStr(vec![String::from("//external/SPIRV-Tools:spirv-as")]),
-                    ),
+                    .add_prop("tools", SoongProp::VecStr(vec![String::from(SPIRV_AS)])),
             );
         }
+        self.gen_deps = package
+            .get_dep_gen_assets()
+            .into_iter()
+            .filter_map(|dep| {
+                if let Ok(strip) = dep.strip_prefix(&self.spirv_headers_path) {
+                    return Some(path_to_string(strip));
+                }
+                None
+            })
+            .collect();
 
         let default_module = SoongModule::new("cc_defaults")
             .add_prop("name", SoongProp::Str(String::from(DEFAULTS)))
@@ -188,7 +199,10 @@ impl Project for OpenclCts {
                 r#"
 cc_defaults {{
     name: "{DEFAULTS_MANUAL}",
-    header_libs: ["OpenCL-Headers"],
+    header_libs: [
+        "OpenCL-Headers",
+        "{2}",
+    ],
     cflags: [
         "-Wno-error",
         "-Wno-c++11-narrowing",
@@ -221,9 +235,20 @@ cc_test {{
                     .iter()
                     .map(|(_, test)| String::from("        \":") + test + "\",")
                     .collect::<Vec<_>>()
-                    .join("\n")
+                    .join("\n"),
+                CcLibraryHeaders::SpirvHeaders.str()
             ))
             .print(ctx)
+    }
+
+    fn get_deps(&self, dep: Dep) -> Vec<NinjaTargetToGen> {
+        match dep {
+            Dep::SpirvToolsTargets => {
+                vec![target_typed!("tools/spirv-as", "cc_binary_host", SPIRV_AS)]
+            }
+            Dep::SpirvHeaders => self.gen_deps.iter().map(|lib| target!(lib)).collect(),
+            _ => Vec::new(),
+        }
     }
 
     fn extend_module(&self, target: &Path, mut module: SoongModule) -> Result<SoongModule, String> {
@@ -267,9 +292,25 @@ cc_test {{
             .add_prop("host_supported", SoongProp::Bool(true)))
     }
 
-    fn map_lib(&self, lib: &Path) -> Option<PathBuf> {
+    fn map_cmd_input(&self, input: &Path) -> Option<String> {
+        if input.starts_with(&self.spirv_headers_path) {
+            return Some(Dep::SpirvHeaders.get_id(
+                input,
+                &self.spirv_headers_path,
+                &self.build_path,
+            ));
+        }
+        None
+    }
+    fn map_cmd_output(&self, output: &Path) -> Option<String> {
+        Some(file_name(output))
+    }
+    fn map_lib(&self, lib: &Path, kind: LibraryKind) -> Option<(PathBuf, LibraryKind)> {
         if lib.ends_with("libOpenCL") {
-            return Some(PathBuf::from("//external/OpenCL-ICD-Loader:libOpenCL"));
+            return Some((
+                PathBuf::from("//external/OpenCL-ICD-Loader:libOpenCL"),
+                kind,
+            ));
         }
         None
     }
@@ -277,14 +318,12 @@ cc_test {{
     fn filter_cflag(&self, _cflag: &str) -> bool {
         false
     }
-    fn filter_gen_header(&self, _header: &Path) -> bool {
-        false
+    fn filter_gen_header(&self, header: &Path) -> bool {
+        header.ends_with("spirv_capability_deps.def")
     }
     fn filter_include(&self, include: &Path) -> bool {
         !include.ends_with("OpenCL-Headers")
-    }
-    fn filter_lib(&self, lib: &str) -> bool {
-        !lib.contains("atomic")
+            && path_to_string(include).starts_with(&path_to_string(&self.src_path))
     }
     fn filter_link_flag(&self, _flag: &str) -> bool {
         false
