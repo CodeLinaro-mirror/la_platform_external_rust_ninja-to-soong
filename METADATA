@@ -1,21 +1,19 @@
-# This project was upgraded with external_updater.
-# Usage: tools/external_updater/updater.sh update external/rust/ninja-to-soong
-# For more info, check https://cs.android.com/android/platform/superproject/main/+/main:tools/external_updater/README.md
-
 name: "ninja-to-soong"
 description: "Generate Soong files from Ninja"
 third_party {
-  license_type: NOTICE
-  last_upgrade_date {
-    year: 2026
-    month: 4
-    day: 21
+  url {
+    type: HOMEPAGE
+    value: "https://github.com/google/ninja-to-soong"
   }
-  homepage: "https://github.com/google/ninja-to-soong"
   identifier {
     type: "Git"
     value: "https://github.com/google/ninja-to-soong"
-    version: "89e981250c5df786ac19cc2574bf504c060c4f33"
-    primary_source: true
+    version: "318902bee1a48453b1b3ebb1169cea57ddcfb32c"
+  }
+  license_type: NOTICE
+  last_upgrade_date {
+    year: 2026
+    month: 6
+    day: 11
   }
 }
