@@ -8,12 +8,12 @@ third_party {
   identifier {
     type: "Git"
     value: "https://github.com/google/ninja-to-soong"
-    version: "fe683ad49bfc148f9ce2d0b9f1f53b39a666aaf5"
+    version: "94e5264a84530bdabba419f3588bf4d872703755"
   }
   license_type: NOTICE
   last_upgrade_date {
     year: 2026
-    month: 6
-    day: 24
+    month: 7
+    day: 1
   }
 }
